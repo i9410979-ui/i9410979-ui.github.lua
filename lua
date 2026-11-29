@@ -1783,7 +1783,7 @@ profileHint.TextColor3 = Color3.fromRGB(150, 150, 160)
 profileHint.Font = Enum.Font.Gotham
 profileHint.TextSize = 11
 profileHint.TextXAlignment = Enum.TextXAlignment.Left
-profileHint.TextTruncate = Enum.TextTruncate.AtEnd
+profileHint.Visible = false
 profileHint.Parent = profileFrame
 
 -- мгновенный rbxthumb уже стоит, затем официальный thumbnail, если API ответит
