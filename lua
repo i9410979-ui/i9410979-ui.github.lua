@@ -1719,7 +1719,7 @@ end
 
 -- ================== BUILD PAGES ==================
 -- PAGE 1: ESP & Auras
--- ===== Профиль: аватар в полный рост =====
+
 local profileFrame = Instance.new("Frame")
 profileFrame.Name = "VoidPulseProfile"
 profileFrame.Size = UDim2.new(1, -4, 0, 170)
