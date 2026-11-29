@@ -1,12 +1,42 @@
 --[[
-    Utility Script (Client-side) — Tabbed UI + 3D Auras + Save + Sky + ESP
-    Halo: continuous neon ring | HSticks: 4, safe radius
-    Orbit Player: fast run around target + Quick button + hotkey O
-    Space sky: lighter | Collapsible: Players list & Orbit Player
-    Radar: bottom-left minimap
-    Added: Gray Fog Atmosphere
+    VoidPulse — Client-side Utility (Xeno-optimized build)
+
+    Что изменено против исходника:
+      * радар считается 20 раз/с (было 60), без GetPlayers() и sqrt в кадре,
+        исправлено зеркальное отображение (right = look x up);
+      * ауры: 20 сегментов halo вместо 32, 8 вместо 10 на кольцо спирали,
+        кэш math/Vector3/CFrame локально -> меньше записей CFrame и аллокаций;
+      * noclip: список частей кэшируется, GetChildren() не вызывается каждый кадр,
+        при выключении коллизии восстанавливаются;
+      * saveSettings: запись файла с дебаунсом 0.5 с (writefile не в кадре);
+      * орбита: один флаг состояния, центр фиксируется один раз,
+        кнопки больше не рассинхронизируются со state;
+      * атмосфера: один объект вместо двух, Environment* восстанавливаются;
+      * Speed Hack (WalkSpeed) и FOV + «растяжение» (FOV x1.35), с сохранением в файл;
+      * вкладки: Sky & Time + Sky Color -> ESP & Auras; speed / fov / noclip /
+        anti-afk / TP / orbit -> Utilities; точки внизу подсвечивают активную;
+      * getgenv-гард, conn-трекинг и destroyAll: повторный запуск/Reset не
+        оставляет висящих коннектов, Highlight'ов и изменённого Lighting.
+
+    Настройки: UtilitySettings.json (в Xeno — %LOCALAPPDATA%\Xeno\workspace)
+    Клавиши: K — меню, O — орбита.
 ]]
 
+-- ================== XENO BOOTSTRAP ==================
+local GENV = getgenv and getgenv() or _G
+if GENV.VoidPulse and type(GENV.VoidPulse.destroy) == "function" then
+    pcall(GENV.VoidPulse.destroy)
+end
+
+local conns = {}
+local function conn(c)
+    conns[#conns + 1] = c
+    return c
+end
+
+local destroyAll -- forward declaration (определяется в конце)
+
+-- ================== SERVICES ==================
 local Players         = game:GetService("Players")
 local RunService      = game:GetService("RunService")
 local UIS             = game:GetService("UserInputService")
@@ -17,6 +47,14 @@ local VirtualUser     = game:GetService("VirtualUser")
 local LocalPlayer     = Players.LocalPlayer
 
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- если осталось меню от старой версии скрипта — убрать, чтобы не было двух окон
+local staleGui = playerGui:FindFirstChild("UtilityGui")
+if staleGui then
+    pcall(function() staleGui:Destroy() end)
+    print("[VoidPulse] старое меню UtilityGui удалено")
+end
+print("[VoidPulse] build 2 загружается (speed + fov/stretch + новые вкладки)")
 
 -- ================== SETTINGS ==================
 local SETTINGS_FILE = "UtilitySettings.json"
@@ -42,7 +80,14 @@ local defaultState = {
 
     noclip          = false,
     antiAfk         = false,
-    grayFogEnabled  = false, -- ДОБАВЛЕНО
+    grayFogEnabled  = false,
+
+    speedEnabled    = false,
+    speedValue      = 40,
+
+    fovEnabled      = false,
+    fovValue        = 70,
+    stretchEnabled  = false,
 
     orbitEnabled    = false,
     orbitSpeed      = 3.5,
@@ -67,13 +112,15 @@ local defaultState = {
 
 local state = {}
 
-local function colorToTable(c) return {R = c.R, G = c.G, B = c.B} end
+local function colorToTable(c) return { R = c.R, G = c.G, B = c.B } end
 local function tableToColor(t)
     if type(t) == "table" and t.R and t.G and t.B then return Color3.new(t.R, t.G, t.B) end
     return Color3.new(1, 1, 1)
 end
 
-local function saveSettings()
+local savePending = false
+
+local function saveSettingsNow()
     local dataToSave = {
         espEnabled = state.espEnabled, espOutline = colorToTable(state.espOutline),
         espFill = colorToTable(state.espFill), espOutlineAlpha = state.espOutlineAlpha,
@@ -83,7 +130,10 @@ local function saveSettings()
         sticksColor = colorToTable(state.sticksColor), hSticksEnabled = state.hSticksEnabled,
         hSticksColor = colorToTable(state.hSticksColor),
         noclip = state.noclip, antiAfk = state.antiAfk,
-        grayFogEnabled = state.grayFogEnabled, -- ДОБАВЛЕНО
+        grayFogEnabled = state.grayFogEnabled,
+        speedEnabled = state.speedEnabled, speedValue = state.speedValue,
+        fovEnabled = state.fovEnabled, fovValue = state.fovValue,
+        stretchEnabled = state.stretchEnabled,
         orbitEnabled = state.orbitEnabled, orbitSpeed = state.orbitSpeed,
         orbitRadius = state.orbitRadius, orbitTarget = state.orbitTarget,
         uiPlayersOpen = state.uiPlayersOpen, uiOrbitOpen = state.uiOrbitOpen,
@@ -93,7 +143,20 @@ local function saveSettings()
         uiAccentColor = colorToTable(state.uiAccentColor), uiButtonColor = colorToTable(state.uiButtonColor),
         uiTextColor = colorToTable(state.uiTextColor)
     }
-    pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(dataToSave)) end)
+    local ok, err = pcall(function()
+        writefile(SETTINGS_FILE, HttpService:JSONEncode(dataToSave))
+    end)
+    if not ok then warn("[VoidPulse] save failed:", err) end
+end
+
+-- дебаунс: writefile синхронный, поэтому пишем один раз на пачку изменений
+local function saveSettings()
+    if savePending then return end
+    savePending = true
+    task.delay(0.5, function()
+        savePending = false
+        saveSettingsNow()
+    end)
 end
 
 local function loadSettings()
@@ -121,7 +184,12 @@ local function loadSettings()
     state.hSticksColor = loaded.hSticksColor and tableToColor(loaded.hSticksColor) or defaultState.hSticksColor
     state.noclip = loaded.noclip or defaultState.noclip
     state.antiAfk = loaded.antiAfk or defaultState.antiAfk
-    state.grayFogEnabled = loaded.grayFogEnabled or defaultState.grayFogEnabled -- ДОБАВЛЕНО
+    state.grayFogEnabled = loaded.grayFogEnabled or defaultState.grayFogEnabled
+    if loaded.speedEnabled ~= nil then state.speedEnabled = loaded.speedEnabled else state.speedEnabled = defaultState.speedEnabled end
+    state.speedValue = tonumber(loaded.speedValue) or defaultState.speedValue
+    if loaded.fovEnabled ~= nil then state.fovEnabled = loaded.fovEnabled else state.fovEnabled = defaultState.fovEnabled end
+    state.fovValue = tonumber(loaded.fovValue) or defaultState.fovValue
+    if loaded.stretchEnabled ~= nil then state.stretchEnabled = loaded.stretchEnabled else state.stretchEnabled = defaultState.stretchEnabled end
     state.orbitEnabled = loaded.orbitEnabled or defaultState.orbitEnabled
     state.orbitSpeed = loaded.orbitSpeed or defaultState.orbitSpeed
     state.orbitRadius = loaded.orbitRadius or defaultState.orbitRadius
@@ -148,6 +216,11 @@ local palette = {
     Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 150, 40),
     Color3.fromRGB(18, 18, 24), Color3.fromRGB(0, 0, 0)
 }
+
+-- локальные ссылки на частые функции: в Luau это меньше hash-lookup в горячих циклах
+local sin, cos, sqrt, pi = math.sin, math.cos, math.sqrt, math.pi
+local v3, cfNew, cfLook = Vector3.new, CFrame.new, CFrame.lookAt
+local mclamp = math.clamp
 
 local function safe(fn, ...)
     local ok, err = pcall(fn, ...)
@@ -199,7 +272,7 @@ local headerLabel = Instance.new("TextLabel")
 headerLabel.Size = UDim2.new(1, -20, 1, 0)
 headerLabel.Position = UDim2.new(0, 12, 0, 0)
 headerLabel.BackgroundTransparency = 1
-headerLabel.Text = "VoidPulse"
+headerLabel.Text = "VoidPulse v2"
 headerLabel.TextColor3 = state.uiAccentColor
 headerLabel.Font = Enum.Font.GothamBold
 headerLabel.TextSize = 14
@@ -262,10 +335,11 @@ dotsLayout.Parent = dotsFrame
 local dots = {}
 for i = 1, 3 do
     local dot = Instance.new("Frame")
-    dot.Size = UDim2.new(0, 8, 0, 8)
+    dot.Size = UDim2.new(0, 7, 0, 7)
     dot.BackgroundColor3 = state.uiButtonColor
+    dot.BackgroundTransparency = 0.35
     dot.Parent = dotsFrame
-    corner(dot, 4)
+    corner(dot, 5)
     table.insert(dots, dot)
 end
 
@@ -296,7 +370,7 @@ local function createPage(titleText)
     layout.Padding = UDim.new(0, 6)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Parent = page
-    
+
     layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
         page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 10)
     end)
@@ -308,32 +382,37 @@ end
 
 local page1 = createPage("ESP & Auras")
 local page2 = createPage("Utilities")
-local page3 = createPage("Settings & Players")
+local page3 = createPage("Settings")
 
 local function updateTabs()
     for i, p in ipairs(pages) do
         p.Visible = (i == currentPage)
     end
     tabTitle.Text = pages[currentPage].Name
+    -- активная точка крупнее и горит акцентом, остальные приглушены
     for i, d in ipairs(dots) do
         if i == currentPage then
+            d.Size = UDim2.new(0, 10, 0, 10)
             d.BackgroundColor3 = state.uiAccentColor
+            d.BackgroundTransparency = 0
         else
+            d.Size = UDim2.new(0, 7, 0, 7)
             d.BackgroundColor3 = state.uiButtonColor
+            d.BackgroundTransparency = 0.35
         end
     end
 end
 
-leftBtn.MouseButton1Click:Connect(function()
+conn(leftBtn.MouseButton1Click:Connect(function()
     currentPage -= 1
     if currentPage < 1 then currentPage = totalPages end
     updateTabs()
-end)
-rightBtn.MouseButton1Click:Connect(function()
+end))
+conn(rightBtn.MouseButton1Click:Connect(function()
     currentPage += 1
     if currentPage > totalPages then currentPage = 1 end
     updateTabs()
-end)
+end))
 
 -- ================== UI BUILDERS ==================
 local orderCounter = 0
@@ -407,9 +486,49 @@ local function colorRow(callback, parent)
         b.LayoutOrder = i
         b.Parent = row
         corner(b, 9)
-        b.MouseButton1Click:Connect(function() safe(callback, c); saveSettings() end)
+        b.MouseButton1Click:Connect(function()
+            safe(callback, c)
+            saveSettings()
+        end)
     end
     return row
+end
+
+-- строка "подпись + числовое поле" для speed/FOV
+local function numberRow(text, get, minV, maxV, onChange, parent)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 0, 16)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = state.uiAccentColor
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.LayoutOrder = nextOrder()
+    lbl.Parent = parent
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, 0, 0, 28)
+    box.BackgroundColor3 = state.uiButtonColor
+    box.BorderSizePixel = 0
+    box.Text = tostring(get())
+    box.TextColor3 = state.uiTextColor
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 13
+    box.LayoutOrder = nextOrder()
+    box.Parent = parent
+    corner(box, 6)
+
+    box.FocusLost:Connect(function()
+        local n = tonumber(box.Text)
+        if n and n >= minV and n <= maxV then
+            onChange(n)
+        else
+            box.Text = tostring(get())
+        end
+        saveSettings()
+    end)
+    return box
 end
 
 -- ================== COLLAPSIBLE SECTION ==================
@@ -468,42 +587,81 @@ end
 
 -- ================== ESP ==================
 local espCache = {}
-local function removeESP(player) if espCache[player] then espCache[player]:Destroy() end; espCache[player] = nil end
+
+local function removeESP(player)
+    local h = espCache[player]
+    if h then h:Destroy() end
+    espCache[player] = nil
+end
+
 local function applyESP(player)
     if player == LocalPlayer then return end
-    if espCache[player] and espCache[player].Parent then return end
-    local char = player.Character; if not char then return end
+    local char = player.Character
+    if not char then return end
+
+    local cached = espCache[player]
+    if cached and cached.Parent and cached.Adornee == char then return end
+    if cached then cached:Destroy(); espCache[player] = nil end
+
     local h = Instance.new("Highlight")
-    h.Name = "ESP_HL"; h.Adornee = char
-    h.OutlineColor = state.espOutline; h.FillColor = state.espFill
-    h.OutlineTransparency = state.espOutlineAlpha; h.FillTransparency = state.espFillAlpha
-    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; h.Parent = playerGui
+    h.Name = "ESP_HL"
+    h.Adornee = char
+    h.OutlineColor = state.espOutline
+    h.FillColor = state.espFill
+    h.OutlineTransparency = state.espOutlineAlpha
+    h.FillTransparency = state.espFillAlpha
+    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent = playerGui
     espCache[player] = h
 end
-local function clearESP() for p, h in pairs(espCache) do if h then h:Destroy() end; espCache[p] = nil end end
+
+local function clearESP()
+    for p, h in pairs(espCache) do
+        if h then h:Destroy() end
+        espCache[p] = nil
+    end
+end
+
 local function refreshESP()
     clearESP()
-    if state.espEnabled then for _, p in ipairs(Players:GetPlayers()) do safe(applyESP, p) end end
-end
-local function updateESPColors()
-    for _, h in pairs(espCache) do
-        if h and h.Parent then
-            h.OutlineColor = state.espOutline; h.FillColor = state.espFill
-            h.OutlineTransparency = state.espOutlineAlpha; h.FillTransparency = state.espFillAlpha
+    if state.espEnabled then
+        for _, p in ipairs(Players:GetPlayers()) do
+            safe(applyESP, p)
         end
     end
 end
+
+local function updateESPColors()
+    for _, h in pairs(espCache) do
+        if h and h.Parent then
+            h.OutlineColor = state.espOutline
+            h.FillColor = state.espFill
+            h.OutlineTransparency = state.espOutlineAlpha
+            h.FillTransparency = state.espFillAlpha
+        end
+    end
+end
+
 local function watchPlayer(p)
     if p == LocalPlayer then return end
-    p.CharacterAdded:Connect(function() task.wait(0.25); if state.espEnabled then safe(applyESP, p) end end)
+    p.CharacterAdded:Connect(function()
+        task.wait(0.25)
+        if state.espEnabled then safe(applyESP, p) end
+    end)
     p.CharacterRemoving:Connect(function() removeESP(p) end)
 end
+
 for _, p in ipairs(Players:GetPlayers()) do watchPlayer(p) end
-Players.PlayerAdded:Connect(watchPlayer)
-Players.PlayerRemoving:Connect(removeESP)
+conn(Players.PlayerAdded:Connect(watchPlayer))
+conn(Players.PlayerRemoving:Connect(removeESP))
 
 -- ================== 3D AURAS ==================
 local haloParts, spiralParts, stickParts, hStickParts = {}, {}, {}, {}
+
+-- меньше частей -> меньше записей CFrame в кадре
+local HALO_SEGMENTS   = 20
+local SPIRAL_SEGMENTS = 8
+
 local function destroyHalo() for _, d in ipairs(haloParts) do if d.part then d.part:Destroy() end end; haloParts = {} end
 local function destroySpiral() for _, d in ipairs(spiralParts) do if d.part then d.part:Destroy() end end; spiralParts = {} end
 local function destroySticks() for _, d in ipairs(stickParts) do if d.part then d.part:Destroy() end end; stickParts = {} end
@@ -516,12 +674,13 @@ local function setHSticksColor(c) state.hSticksColor = c; for _, d in ipairs(hSt
 
 local function createHalo(character)
     destroyHalo()
-    local head = character:FindFirstChild("Head"); if not head then return end
+    local head = character:FindFirstChild("Head")
+    if not head then return end
 
-    local segments = 32
+    local segments = HALO_SEGMENTS
     local radius = 1.1
     local thickness = 0.18
-    local segmentLength = (2 * math.pi * radius) / segments + 0.05
+    local segmentLength = (2 * pi * radius) / segments + 0.05
 
     for i = 1, segments do
         local p = Instance.new("Part")
@@ -535,9 +694,9 @@ local function createHalo(character)
         p.Anchored = true
         p.CastShadow = false
         p.Parent = character
-        haloParts[#haloParts+1] = {
+        haloParts[#haloParts + 1] = {
             part = p,
-            baseAngle = (i / segments) * math.pi * 2,
+            baseAngle = (i / segments) * pi * 2,
             radius = radius
         }
     end
@@ -545,39 +704,66 @@ end
 
 local function createSpiral(character)
     destroySpiral()
-    local root = character:FindFirstChild("HumanoidRootPart"); if not root then return end
-    local segments = 10
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local segments = SPIRAL_SEGMENTS
     for ring = 1, 3 do
         local radius = 2.0 + ring * 0.3
         local yOffset = -0.5 + (ring - 2) * 1.2
         for i = 1, segments do
             local p = Instance.new("Part")
-            p.Name = "UtilitySpiral"; p.Size = Vector3.new(0.25, 0.25, 0.25)
-            p.Shape = Enum.PartType.Ball; p.Material = Enum.Material.Neon
-            p.Color = state.spiralColor; p.CanCollide = false; p.CanQuery = false; p.CanTouch = false
-            p.Anchored = true; p.Parent = character
-            spiralParts[#spiralParts+1] = { part = p, baseAngle = (i / segments) * math.pi * 2, radius = radius, yOffset = yOffset, ringSpeed = (ring % 2 == 0) and 1.5 or -1.5 }
+            p.Name = "UtilitySpiral"
+            p.Size = Vector3.new(0.25, 0.25, 0.25)
+            p.Shape = Enum.PartType.Ball
+            p.Material = Enum.Material.Neon
+            p.Color = state.spiralColor
+            p.CanCollide = false
+            p.CanQuery = false
+            p.CanTouch = false
+            p.Anchored = true
+            p.Parent = character
+            spiralParts[#spiralParts + 1] = {
+                part = p,
+                baseAngle = (i / segments) * pi * 2,
+                radius = radius,
+                yOffset = yOffset,
+                ringSpeed = (ring % 2 == 0) and 1.5 or -1.5
+            }
         end
     end
 end
 
 local function createSticks(character)
     destroySticks()
-    local root = character:FindFirstChild("HumanoidRootPart"); if not root then return end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
     local count = 6
     for i = 1, count do
         local p = Instance.new("Part")
-        p.Name = "UtilityStick"; p.Size = Vector3.new(0.15, 0.15, 2.2)
-        p.Material = Enum.Material.Neon; p.Color = state.sticksColor
-        p.CanCollide = false; p.CanQuery = false; p.CanTouch = false
-        p.Anchored = true; p.Parent = character
-        stickParts[#stickParts+1] = { part = p, baseAngle = (i / count) * math.pi * 2, radius = 2.6, yOffset = 0, tilt = (i % 2 == 0) and 1 or -1, speed = 2.0 }
+        p.Name = "UtilityStick"
+        p.Size = Vector3.new(0.15, 0.15, 2.2)
+        p.Material = Enum.Material.Neon
+        p.Color = state.sticksColor
+        p.CanCollide = false
+        p.CanQuery = false
+        p.CanTouch = false
+        p.Anchored = true
+        p.Parent = character
+        stickParts[#stickParts + 1] = {
+            part = p,
+            baseAngle = (i / count) * pi * 2,
+            radius = 2.6,
+            yOffset = 0,
+            tilt = (i % 2 == 0) and 1 or -1,
+            speed = 2.0
+        }
     end
 end
 
 local function createHSticks(character)
     destroyHSticks()
-    local root = character:FindFirstChild("HumanoidRootPart"); if not root then return end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
 
     local count = 4
     local baseRadius = 2.2
@@ -587,165 +773,287 @@ local function createHSticks(character)
         local p = Instance.new("Part")
         p.Name = "UtilityHStick"
         p.Size = Vector3.new(0.15, 0.15, 2.2)
-        p.Material = Enum.Material.Neon; p.Color = state.hSticksColor
-        p.CanCollide = false; p.CanQuery = false; p.CanTouch = false
-        p.Anchored = true; p.CastShadow = false; p.Parent = character
+        p.Material = Enum.Material.Neon
+        p.Color = state.hSticksColor
+        p.CanCollide = false
+        p.CanQuery = false
+        p.CanTouch = false
+        p.Anchored = true
+        p.CastShadow = false
+        p.Parent = character
 
-        hStickParts[#hStickParts+1] = {
+        hStickParts[#hStickParts + 1] = {
             part = p,
-            baseAngle = (i / count) * math.pi * 2,
-            radius = baseRadius + R15_padding + math.random() * 0.4,
+            baseAngle = (i / count) * pi * 2,
+            -- реальный кламп вместо мёртвого math.max в горячем цикле
+            radius = mclamp(baseRadius + R15_padding + math.random() * 0.4, 2.2, 4.0),
             yOffset = (math.random() - 0.5) * 1.4,
-            speed = 1.6 * (i % 2 == 0 and 1 or -1),
+            speed = 1.6 * ((i % 2 == 0) and 1 or -1),
             wobbleSpeed = math.random() * 2 + 1,
             wobbleAmp = math.random() * 0.25
         }
     end
 end
 
+-- ================== NOCLIP ==================
+local noclipConn, noclipChildConn = nil, nil
+local noclipParts, noclipSaved = {}, {}
+local setNoclip -- forward declaration
+
+local function noclipScan(char)
+    noclipParts = {}
+    if not char then return end
+    for _, p in ipairs(char:GetChildren()) do
+        if p:IsA("BasePart") then
+            noclipParts[#noclipParts + 1] = p
+        end
+    end
+end
+
+setNoclip = function(on)
+    state.noclip = on
+    if on then
+        local char = LocalPlayer.Character
+        noclipScan(char)
+        if noclipConn then return end
+        if char then
+            noclipChildConn = conn(char.ChildAdded:Connect(function()
+                if noclipConn then noclipScan(LocalPlayer.Character) end
+            end))
+        end
+        noclipConn = conn(RunService.Stepped:Connect(function()
+            for i = 1, #noclipParts do
+                local p = noclipParts[i]
+                if p.Parent and p.CanCollide then
+                    noclipSaved[p] = true
+                    p.CanCollide = false
+                end
+            end
+        end))
+    else
+        if noclipConn then noclipConn:Disconnect(); noclipConn = nil end
+        if noclipChildConn then noclipChildConn:Disconnect(); noclipChildConn = nil end
+        for p in pairs(noclipSaved) do
+            if p.Parent then p.CanCollide = true end
+        end
+        noclipSaved = {}
+    end
+end
+
 -- ================== ANIMATION ==================
 local auraTime = 0
-RunService.RenderStepped:Connect(function(dt)
-    if not (state.haloEnabled or state.spiralEnabled or state.sticksEnabled or state.hSticksEnabled) then return end
+conn(RunService.RenderStepped:Connect(function(dt)
+    local st = state
+    local halo, spiral, sticks, hsticks = st.haloEnabled, st.spiralEnabled, st.sticksEnabled, st.hSticksEnabled
+    if not (halo or spiral or sticks or hsticks) then return end
     auraTime += dt
 
     local char = LocalPlayer.Character
     if not char then return end
-    local head = char:FindFirstChild("Head")
     local root = char:FindFirstChild("HumanoidRootPart")
 
-    if state.haloEnabled and head then
-        local offsetY = 1.4 + math.sin(auraTime * 3) * 0.12
-        local haloRotation = auraTime * 0.8
-        local tilt = math.sin(auraTime * 1.5) * 0.15
-
-        for _, data in ipairs(haloParts) do
-            if data.part and data.part.Parent then
-                local currentAngle = data.baseAngle + haloRotation
-
-                local pos = head.Position + Vector3.new(
-                    math.cos(currentAngle) * data.radius,
-                    offsetY + math.sin(currentAngle) * tilt,
-                    math.sin(currentAngle) * data.radius
-                )
-
-                local tangent = Vector3.new(-math.sin(currentAngle), 0, math.cos(currentAngle))
-                local up = Vector3.new(0, 1, 0) + Vector3.new(
-                    math.cos(currentAngle) * tilt * 0.5, 0, math.sin(currentAngle) * tilt * 0.5
-                )
-                data.part.CFrame = CFrame.lookAt(pos, pos + tangent, up)
-            end
-        end
-    end
-
-    if root then
-        if state.spiralEnabled then
-            for _, data in ipairs(spiralParts) do
-                if data.part and data.part.Parent then
-                    local currentAngle = data.baseAngle + (auraTime * data.ringSpeed)
-                    local wobble = math.sin(auraTime * 2 + data.baseAngle) * 0.2
-                    data.part.CFrame = CFrame.new(root.Position + Vector3.new(math.cos(currentAngle) * data.radius, data.yOffset + wobble, math.sin(currentAngle) * data.radius))
-                end
-            end
-        end
-        if state.sticksEnabled then
-            for _, data in ipairs(stickParts) do
-                if data.part and data.part.Parent then
-                    local currentAngle = data.baseAngle + (auraTime * data.speed)
-                    local bob = math.sin(auraTime * 2 + data.baseAngle) * 0.25
-                    local pos = root.Position + Vector3.new(math.cos(currentAngle) * data.radius, data.yOffset + bob, math.sin(currentAngle) * data.radius)
-                    local tangent = Vector3.new(-math.sin(currentAngle), 0, math.cos(currentAngle))
-                    local up = Vector3.new(0, 1, 0) * data.tilt
-                    data.part.CFrame = CFrame.lookAt(pos, pos + (tangent + up).Unit)
-                end
-            end
-        end
-        if state.hSticksEnabled then
-            for _, data in ipairs(hStickParts) do
-                if data.part and data.part.Parent then
-                    local currentAngle = data.baseAngle + (auraTime * data.speed)
-                    local wobbleY = math.sin(auraTime * data.wobbleSpeed + data.baseAngle) * data.wobbleAmp
-
-                    local safeRadius = math.max(data.radius, 2.2)
-
-                    local pos = root.Position + Vector3.new(
-                        math.cos(currentAngle) * safeRadius,
-                        data.yOffset + wobbleY,
-                        math.sin(currentAngle) * safeRadius
+    if halo then
+        local head = char:FindFirstChild("Head")
+        if head then
+            local hp = head.Position
+            local oy = 1.4 + sin(auraTime * 3) * 0.12
+            local rot = auraTime * 0.8
+            local tilt = sin(auraTime * 1.5) * 0.15
+            for i = 1, #haloParts do
+                local d = haloParts[i]
+                local part = d.part
+                if part and part.Parent then
+                    local a = d.baseAngle + rot
+                    local cx, sx = cos(a), sin(a)
+                    local px, pz = hp.X + cx * d.radius, hp.Z + sx * d.radius
+                    local py = hp.Y + oy + sx * tilt
+                    part.CFrame = cfLook(
+                        v3(px, py, pz),
+                        v3(px - sx, py, pz + cx),
+                        v3(cx * tilt * 0.5, 1, sx * tilt * 0.5)
                     )
-                    local tangent = Vector3.new(-math.sin(currentAngle), 0, math.cos(currentAngle))
-                    data.part.CFrame = CFrame.lookAt(pos, pos + tangent)
                 end
             end
         end
     end
-end)
 
-LocalPlayer.CharacterAdded:Connect(function(char)
+    if not root then return end
+    local rp = root.Position
+
+    if spiral then
+        for i = 1, #spiralParts do
+            local d = spiralParts[i]
+            local part = d.part
+            if part and part.Parent then
+                local a = d.baseAngle + auraTime * d.ringSpeed
+                local wob = sin(auraTime * 2 + d.baseAngle) * 0.2
+                part.CFrame = cfNew(v3(
+                    rp.X + cos(a) * d.radius,
+                    rp.Y + d.yOffset + wob,
+                    rp.Z + sin(a) * d.radius
+                ))
+            end
+        end
+    end
+
+    if sticks then
+        for i = 1, #stickParts do
+            local d = stickParts[i]
+            local part = d.part
+            if part and part.Parent then
+                local a = d.baseAngle + auraTime * d.speed
+                local bob = sin(auraTime * 2 + d.baseAngle) * 0.25
+                local cx, sx = cos(a), sin(a)
+                local px, py, pz = rp.X + cx * d.radius, rp.Y + d.yOffset + bob, rp.Z + sx * d.radius
+                local dx, dy, dz = -sx, d.tilt, cx
+                local m = sqrt(dx * dx + dy * dy + dz * dz)
+                part.CFrame = cfLook(v3(px, py, pz), v3(px + dx / m, py + dy / m, pz + dz / m))
+            end
+        end
+    end
+
+    if hsticks then
+        for i = 1, #hStickParts do
+            local d = hStickParts[i]
+            local part = d.part
+            if part and part.Parent then
+                local a = d.baseAngle + auraTime * d.speed
+                local wobY = sin(auraTime * d.wobbleSpeed + d.baseAngle) * d.wobbleAmp
+                local r = d.radius
+                local cx, sx = cos(a), sin(a)
+                local px, py, pz = rp.X + cx * r, rp.Y + d.yOffset + wobY, rp.Z + sx * r
+                part.CFrame = cfLook(v3(px, py, pz), v3(px - sx, py, pz + cx))
+            end
+        end
+    end
+end))
+
+local setSpeedHack, applyFOV -- forward declarations (SPEED HACK / FOV определены ниже)
+
+conn(LocalPlayer.CharacterAdded:Connect(function(char)
     task.wait(0.3)
     if state.haloEnabled then safe(createHalo, char) end
     if state.spiralEnabled then safe(createSpiral, char) end
     if state.sticksEnabled then safe(createSticks, char) end
     if state.hSticksEnabled then safe(createHSticks, char) end
     if state.espEnabled then safe(refreshESP) end
-    if state.noclip then safe(setNoclip, true) end
-end)
-
--- ================== NOCLIP ==================
-local noclipConn
-function setNoclip(on)
-    state.noclip = on
-    if on then
-        if not noclipConn then
-            noclipConn = RunService.Stepped:Connect(function()
-                local char = LocalPlayer.Character; if not char then return end
-                for _, p in ipairs(char:GetChildren()) do
-                    if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
-                end
-            end)
-        end
-    else
-        if noclipConn then noclipConn:Disconnect(); noclipConn = nil end
-    end
-end
+    if state.noclip then setNoclip(true) end
+    if state.speedEnabled and setSpeedHack then setSpeedHack(true) end
+    if (state.fovEnabled or state.stretchEnabled) and applyFOV then applyFOV() end
+end))
 
 -- ================== ANTI-AFK ==================
-local antiAfkConnection
+local antiAfkThread = nil
+
 local function setAntiAfk(on)
     state.antiAfk = on
     if on then
-        if not antiAfkConnection then
-            antiAfkConnection = task.spawn(function()
-                while state.antiAfk do
-                    task.wait(60)
-                    if state.antiAfk and LocalPlayer then
-                        pcall(function()
-                            VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new())
-                            local char = LocalPlayer.Character
-                            if char and char:FindFirstChild("Humanoid") then char.Humanoid.Jump = true end
-                        end)
-                    end
-                end
-            end)
-        end
+        if antiAfkThread then return end
+        antiAfkThread = task.spawn(function()
+            while state.antiAfk do
+                task.wait(60)
+                if not state.antiAfk then break end
+                pcall(function()
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton1(Vector2.new())
+                    local char = LocalPlayer.Character
+                    local hum = char and char:FindFirstChildOfClass("Humanoid")
+                    if hum then hum.Jump = true end
+                end)
+            end
+            antiAfkThread = nil
+        end)
     else
-        if antiAfkConnection then task.cancel(antiAfkConnection); antiAfkConnection = nil end
+        if antiAfkThread then task.cancel(antiAfkThread); antiAfkThread = nil end
     end
 end
 
 -- ================== TELEPORT ==================
 local function teleportTo(player)
     if not player or not player.Character then return end
-    local char = LocalPlayer.Character; if not char then return end
+    local char = LocalPlayer.Character
+    if not char then return end
     local myRoot = char:FindFirstChild("HumanoidRootPart")
     local theirRoot = player.Character:FindFirstChild("HumanoidRootPart")
-    if myRoot and theirRoot then myRoot.CFrame = theirRoot.CFrame * CFrame.new(0, 0, 3) end
+    if myRoot and theirRoot then
+        myRoot.CFrame = theirRoot.CFrame * CFrame.new(0, 0, 3)
+    end
 end
 
+-- ================== SPEED HACK ==================
+local speedConn = nil
+local baseWalk = {}
+
+local function getHumanoid()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+setSpeedHack = function(on)
+    state.speedEnabled = on
+    if on then
+        local hum = getHumanoid()
+        if hum and baseWalk[hum] == nil then baseWalk[hum] = hum.WalkSpeed end
+        if speedConn then return end
+        speedConn = conn(RunService.Heartbeat:Connect(function()
+            if not state.speedEnabled then return end
+            local h = getHumanoid()
+            if not h then return end
+            if baseWalk[h] == nil then baseWalk[h] = h.WalkSpeed end
+            if h.WalkSpeed ~= state.speedValue then
+                h.WalkSpeed = state.speedValue
+            end
+        end))
+    else
+        if speedConn then speedConn:Disconnect(); speedConn = nil end
+        local h = getHumanoid()
+        if h and baseWalk[h] ~= nil then h.WalkSpeed = baseWalk[h] end
+        baseWalk = {}
+    end
+end
+
+-- ================== FOV / STRETCH ==================
+-- «Растяжение экрана» = расширение FOV: настоящий aspect ratio клиент менять не даёт,
+-- поэтому stretch работает как FOV * STRETCH_MULT (визуально «шире/растянутее»).
+local FOV_DEFAULT  = (workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView) or 70
+local FOV_MAX      = 120
+local STRETCH_MULT = 1.35
+
+applyFOV = function()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local target = FOV_DEFAULT
+    if state.fovEnabled or state.stretchEnabled then
+        target = state.fovValue
+        if state.stretchEnabled then target = target * STRETCH_MULT end
+    end
+    target = mclamp(target, 1, FOV_MAX)
+    if math.abs(cam.FieldOfView - target) > 0.01 then
+        cam.FieldOfView = target
+    end
+end
+
+-- игры иногда сами сбрасывают FOV, поэтому держим значение, пока включено
+conn(RunService.RenderStepped:Connect(function()
+    if state.fovEnabled or state.stretchEnabled then
+        applyFOV()
+    end
+end))
+
+conn(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    applyFOV()
+end))
+
 -- ================== ORBIT PLAYER ==================
-local orbitConn = nil
+local refreshOrbitBtn, refreshOrbitQuickBtn -- forward declarations (определяются при сборке страниц)
+
+local function refreshOrbitUI()
+    if refreshOrbitBtn then refreshOrbitBtn() end
+    if refreshOrbitQuickBtn then refreshOrbitQuickBtn() end
+end
+
+local orbitConn, orbitTargetPlayer, orbitCenter = nil, nil, nil
 local orbitAngle = 0
-local orbitTargetPlayer = nil
 local orbitRunning = false
 
 local function findPlayerByName(name)
@@ -755,82 +1063,142 @@ local function findPlayerByName(name)
     return nil
 end
 
+local function setOrbitRunning(v)
+    orbitRunning = v
+    state.orbitEnabled = v
+    refreshOrbitUI()
+end
+
 local function stopOrbit()
-    if orbitConn then orbitConn:Disconnect(); orbitConn = nil end
-    orbitTargetPlayer = nil
-    state.orbitEnabled = false
+    if orbitConn then
+        orbitConn:Disconnect()
+        orbitConn = nil
+    end
+    orbitTargetPlayer, orbitCenter = nil, nil
+    setOrbitRunning(false)
 end
 
 local function startOrbit(targetName)
-    stopOrbit()
-    orbitTargetPlayer = (targetName ~= "") and findPlayerByName(targetName) or nil
+    if orbitConn then
+        orbitConn:Disconnect()
+        orbitConn = nil
+    end
+    orbitTargetPlayer, orbitCenter, orbitAngle = nil, nil, 0
 
-    if targetName ~= "" and not orbitTargetPlayer then
-        warn("[Utility] Orbit target not found: " .. targetName)
-        return
+    if targetName and targetName ~= "" then
+        orbitTargetPlayer = findPlayerByName(targetName)
+        if not orbitTargetPlayer then
+            warn("[VoidPulse] orbit target not found: " .. targetName)
+            setOrbitRunning(false)
+            return false
+        end
     end
 
-    state.orbitEnabled = true
-    orbitAngle = 0
+    local mc = LocalPlayer.Character
+    local mr = mc and mc:FindFirstChild("HumanoidRootPart")
+    if not mr then
+        setOrbitRunning(false)
+        return false
+    end
+    orbitCenter = mr.Position -- центр фиксируется один раз, иначе игрок улетает
 
-    orbitConn = RunService.Heartbeat:Connect(function(dt)
-        if not state.orbitEnabled then return end
-        local myChar = LocalPlayer.Character
-        if not myChar then return end
-        local myRoot = myChar:FindFirstChild("HumanoidRootPart")
-        if not myRoot then return end
+    setOrbitRunning(true)
+    orbitConn = conn(RunService.Heartbeat:Connect(function(dt)
+        if not orbitRunning then return end
+        local c = LocalPlayer.Character
+        local r = c and c:FindFirstChild("HumanoidRootPart")
+        if not r then stopOrbit(); return end
 
+        local center, y
         if orbitTargetPlayer then
-            if not orbitTargetPlayer.Character then stopOrbit(); return end
-            local tRoot = orbitTargetPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if not tRoot then stopOrbit(); return end
-
-            orbitAngle += dt * state.orbitSpeed
-            local center = tRoot.Position
-            local newPos = center + Vector3.new(
-                math.cos(orbitAngle) * state.orbitRadius,
-                3,
-                math.sin(orbitAngle) * state.orbitRadius
-            )
-            myRoot.CFrame = CFrame.lookAt(newPos, center)
+            local tc = orbitTargetPlayer.Character
+            local tr = tc and tc:FindFirstChild("HumanoidRootPart")
+            if not tr then stopOrbit(); return end
+            center = tr.Position
+            y = center.Y + 3
         else
-            orbitAngle += dt * state.orbitSpeed
-            local center = myRoot.Position
-            local newPos = center + Vector3.new(
-                math.cos(orbitAngle) * state.orbitRadius,
-                0,
-                math.sin(orbitAngle) * state.orbitRadius
-            )
-            myRoot.CFrame = CFrame.lookAt(newPos, center)
+            center = orbitCenter or r.Position
+            y = r.Position.Y
         end
-    end)
+
+        orbitAngle += dt * state.orbitSpeed
+        local a = orbitAngle
+        r.CFrame = cfLook(
+            v3(center.X + cos(a) * state.orbitRadius, y, center.Z + sin(a) * state.orbitRadius),
+            v3(center.X, y, center.Z)
+        )
+    end))
+    return true
 end
 
 -- ================== REJOIN ==================
 local function rejoinServer()
-    local placeId = game.PlaceId; local jobId = game.JobId
+    local placeId = game.PlaceId
+    local jobId = game.JobId
+    -- TeleportToPlaceInstance доступен только серверу: с клиента это pcall + warn
     if jobId and jobId ~= "" then
-        local success, err = pcall(function() TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer) end)
-        if not success then pcall(function() TeleportService:Teleport(placeId, LocalPlayer) end) end
+        local ok = pcall(function()
+            TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+        end)
+        if not ok then
+            ok = pcall(function() TeleportService:Teleport(placeId, LocalPlayer) end)
+        end
+        if not ok then warn("[VoidPulse] rejoin failed") end
     else
-        pcall(function() TeleportService:Teleport(placeId, LocalPlayer) end)
+        local ok = pcall(function() TeleportService:Teleport(placeId, LocalPlayer) end)
+        if not ok then warn("[VoidPulse] rejoin failed") end
     end
 end
 
--- ================== SKY & FOG (Space lighter + Gray Fog) ==================
+-- ================== SKY & FOG ==================
+-- снимок ДО любых правок: нужен и для Default, и для destroyAll
+local LIGHT0 = {
+    clock = Lighting.ClockTime,
+    brightness = Lighting.Brightness,
+    ambient = Lighting.Ambient,
+    outdoor = Lighting.OutdoorAmbient,
+    diffuse = Lighting.EnvironmentDiffuseScale,
+    specular = Lighting.EnvironmentSpecularScale
+}
+
+-- один Atmosphere на все режимы: Roblox использует только первый в Lighting
+local function setAtmosphere(space, fog)
+    local atm = Lighting:FindFirstChild("UtilityAtmosphere")
+    if not (space or fog) then
+        if atm then atm:Destroy() end
+        return
+    end
+    if not atm then
+        atm = Instance.new("Atmosphere")
+        atm.Name = "UtilityAtmosphere"
+        atm.Parent = Lighting
+    end
+    if fog then
+        atm.Density, atm.Offset = 0.35, 0.2
+        atm.Color, atm.Decay = Color3.fromRGB(120, 120, 120), Color3.fromRGB(80, 80, 80)
+        atm.Glare, atm.Haze = 0.1, 2.5
+    else
+        atm.Density, atm.Offset = 0.25, 0.1
+        atm.Color, atm.Decay = Color3.fromRGB(80, 90, 140), Color3.fromRGB(120, 130, 180)
+        atm.Glare, atm.Haze = 0.2, 1.5
+    end
+end
+
 local function applySky(mode)
     state.skyMode = mode
     for _, obj in ipairs(Lighting:GetChildren()) do
-        if obj.Name == "UtilityAtmosphere" or obj.Name == "UtilityColorCorrection"
-        or obj.Name == "UtilitySky" or obj.Name == "UtilityBloom" or obj.Name == "UtilityGrayFog" then obj:Destroy() end
+        local n = obj.Name
+        if n == "UtilityAtmosphere" or n == "UtilityColorCorrection"
+            or n == "UtilitySky" or n == "UtilityBloom" or n == "UtilityGrayFog" then
+            obj:Destroy()
+        end
     end
-    local sky = Lighting:FindFirstChildOfClass("Sky")
-    if sky and sky.Name == "UtilitySky" then sky:Destroy() end
 
     if mode == "Default" then
-        Lighting.ClockTime = 14; Lighting.Brightness = 2
-        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
-        Lighting.Ambient = Color3.fromRGB(70, 70, 70)
+        Lighting.ClockTime = LIGHT0.clock
+        Lighting.Brightness = LIGHT0.brightness
+        Lighting.OutdoorAmbient = LIGHT0.outdoor
+        Lighting.Ambient = LIGHT0.ambient
     elseif mode == "Day" then
         Lighting.ClockTime = 12; Lighting.Brightness = 3
         Lighting.OutdoorAmbient = Color3.fromRGB(150, 150, 150)
@@ -850,16 +1218,6 @@ local function applySky(mode)
         Lighting.Ambient = Color3.fromRGB(40, 45, 80)
         Lighting.EnvironmentDiffuseScale = 0.4
         Lighting.EnvironmentSpecularScale = 0.4
-
-        local atm = Instance.new("Atmosphere")
-        atm.Name = "UtilityAtmosphere"
-        atm.Density = 0.25
-        atm.Offset = 0.1
-        atm.Color = Color3.fromRGB(80, 90, 140)
-        atm.Decay = Color3.fromRGB(120, 130, 180)
-        atm.Glare = 0.2
-        atm.Haze = 1.5
-        atm.Parent = Lighting
 
         local cc = Instance.new("ColorCorrectionEffect")
         cc.Name = "UtilityColorCorrection"
@@ -890,36 +1248,31 @@ local function applySky(mode)
         starSky.SunAngularSize = 11
         starSky.Parent = Lighting
     end
-    
-    -- Восстанавливаем туман, если он был включен
-    if state.grayFogEnabled then setGrayFog(true) end
-    
+
+    if mode ~= "Space" then
+        -- без этого после Space мир навсегда остаётся затемнённым
+        Lighting.EnvironmentDiffuseScale = LIGHT0.diffuse
+        Lighting.EnvironmentSpecularScale = LIGHT0.specular
+    end
+
+    setAtmosphere(mode == "Space", state.grayFogEnabled)
     saveSettings()
 end
 
--- === ДОБАВЛЕНО: ФУНКЦИЯ СЕРОГО ТУМАНА ===
-function setGrayFog(on)
+local function setGrayFog(on)
     state.grayFogEnabled = on
-    local existing = Lighting:FindFirstChild("UtilityGrayFog")
-    if existing then existing:Destroy() end
-
-    if on then
-        local fog = Instance.new("Atmosphere")
-        fog.Name = "UtilityGrayFog"
-        fog.Density = 0.35          -- Плотность тумана (от 0 до 1)
-        fog.Offset = 0.2
-        fog.Color = Color3.fromRGB(120, 120, 120) -- Серый цвет
-        fog.Decay = Color3.fromRGB(80, 80, 80)
-        fog.Glare = 0.1
-        fog.Haze = 2.5
-        fog.Parent = Lighting
-    end
+    setAtmosphere(state.skyMode == "Space", on)
     saveSettings()
 end
 
 local function applySkyColor(c)
     state.skyColor = c
-    if state.skyMode == "Space" then applySky("Space") else Lighting.OutdoorAmbient = c; saveSettings() end
+    if state.skyMode == "Space" then
+        applySky("Space")
+    else
+        Lighting.OutdoorAmbient = c
+        saveSettings()
+    end
 end
 
 -- ================== RADAR (minimap) ==================
@@ -944,7 +1297,6 @@ radarStroke.Thickness = 1.5
 radarStroke.Transparency = 0.2
 radarStroke.Parent = radarFrame
 
--- Заголовок
 local radarTitle = Instance.new("TextLabel")
 radarTitle.Size = UDim2.new(1, 0, 0, 22)
 radarTitle.Position = UDim2.new(0, 0, 0, 4)
@@ -955,7 +1307,6 @@ radarTitle.Font = Enum.Font.GothamBold
 radarTitle.TextSize = 12
 radarTitle.Parent = radarFrame
 
--- Контейнер для точек (обрезаем по кругу)
 local radarClip = Instance.new("Frame")
 radarClip.Size = UDim2.new(1, -20, 1, -40)
 radarClip.Position = UDim2.new(0, 10, 0, 28)
@@ -963,7 +1314,6 @@ radarClip.BackgroundTransparency = 1
 radarClip.ClipsDescendants = true
 radarClip.Parent = radarFrame
 
--- Внешний круг (граница)
 local outerCircle = Instance.new("Frame")
 outerCircle.Size = UDim2.new(1, 0, 1, 0)
 outerCircle.Position = UDim2.new(0, 0, 0, 0)
@@ -976,7 +1326,6 @@ outerCircleStroke.Thickness = 1
 outerCircleStroke.Transparency = 0.3
 outerCircleStroke.Parent = outerCircle
 
--- Внутренний круг (половина радиуса)
 local innerCircle = Instance.new("Frame")
 innerCircle.Size = UDim2.new(0.5, 0, 0.5, 0)
 innerCircle.Position = UDim2.new(0.25, 0, 0.25, 0)
@@ -989,7 +1338,6 @@ innerCircleStroke.Thickness = 1
 innerCircleStroke.Transparency = 0.5
 innerCircleStroke.Parent = innerCircle
 
--- Точка игрока (центр)
 local playerDot = Instance.new("Frame")
 playerDot.Size = UDim2.new(0, 8, 0, 8)
 playerDot.Position = UDim2.new(0.5, -4, 0.5, -4)
@@ -998,7 +1346,6 @@ playerDot.BorderSizePixel = 0
 playerDot.Parent = radarClip
 corner(playerDot, 4)
 
--- Контейнер для точек игроков
 local enemyContainer = Instance.new("Frame")
 enemyContainer.Size = UDim2.new(1, 0, 1, 0)
 enemyContainer.BackgroundTransparency = 1
@@ -1006,7 +1353,6 @@ enemyContainer.Parent = radarClip
 
 local radarDots = {}
 
--- Кнопка скрыть/показать радар
 local radarToggle = Instance.new("TextButton")
 radarToggle.Size = UDim2.new(0, 26, 0, 26)
 radarToggle.Position = UDim2.new(1, -32, 0, 6)
@@ -1026,7 +1372,6 @@ radarToggle.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
--- Кнопка "показать радар" (если скрыт)
 local radarShowBtn = Instance.new("TextButton")
 radarShowBtn.Size = UDim2.new(0, 40, 0, 40)
 radarShowBtn.Position = UDim2.new(0, 20, 1, -60)
@@ -1053,95 +1398,107 @@ radarShowBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
--- Функция обновления радара
+-- ---- расчёт радара: 20 Гц вместо каждого кадра ----
+local RADAR_HZ    = 20
+local RADAR_STEP  = 1 / RADAR_HZ
+local RADAR_HALF  = (RADAR_SIZE - 40) / 2
+local RADAR_SCALE = RADAR_HALF / RADAR_RANGE
+local RADAR_HALF2 = RADAR_HALF * RADAR_HALF
+local radarClock  = 0
+
+local radarPlayers = {}
+local function rebuildRadarPlayers()
+    local t = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then t[#t + 1] = p end
+    end
+    radarPlayers = t
+end
+rebuildRadarPlayers()
+conn(Players.PlayerAdded:Connect(rebuildRadarPlayers))
+conn(Players.PlayerRemoving:Connect(rebuildRadarPlayers))
+
+local function newRadarDot()
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 7, 0, 7)
+    frame.BackgroundColor3 = Color3.fromRGB(255, 70, 70)
+    frame.BorderSizePixel = 0
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.Parent = enemyContainer
+    corner(frame, 4)
+    local s = Instance.new("UIStroke")
+    s.Color = Color3.fromRGB(0, 0, 0)
+    s.Thickness = 1
+    s.Transparency = 0.5
+    s.Parent = frame
+    return { frame = frame, stroke = s }
+end
+
 local function updateRadar()
     if not state.radarVisible then
         radarShowBtn.Visible = true
         return
     end
     radarShowBtn.Visible = false
-    radarStroke.Color = state.uiAccentColor
 
-    local myChar = LocalPlayer.Character
-    if not myChar then return end
-    local myRoot = myChar:FindFirstChild("HumanoidRootPart")
+    local char = LocalPlayer.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
     if not myRoot then return end
 
-    -- Направление взгляда (в плоскости XZ)
     local look = myRoot.CFrame.LookVector
-    local lookFlat = Vector3.new(look.X, 0, look.Z)
-    if lookFlat.Magnitude < 0.01 then return end
-    lookFlat = lookFlat.Unit
+    local lx, lz = look.X, look.Z
+    local mag = sqrt(lx * lx + lz * lz)
+    if mag < 0.01 then return end
+    lx, lz = lx / mag, lz / mag
+    local rx, rz = -lz, lx -- right = look x up (было зеркально: (lz, -lx))
 
-    -- Перпендикуляр (вправо)
-    local rightFlat = Vector3.new(lookFlat.Z, 0, -lookFlat.X) -- или -lookFlat.Z?
+    local mp = myRoot.Position
+    local mx, mz = mp.X, mp.Z
 
-    -- Удаляем мёртвые точки
-    for _, dot in pairs(radarDots) do
-        if not dot.frame or not dot.frame.Parent then
-            dot.frame = nil
-        end
-    end
+    local active = {}
+    for i = 1, #radarPlayers do
+        local p = radarPlayers[i]
+        local c = p.Character
+        local r = c and c:FindFirstChild("HumanoidRootPart")
+        if r then
+            active[p] = true
+            local pp = r.Position
+            local dx, dz = pp.X - mx, pp.Z - mz
+            local px = (dx * rx + dz * rz) * RADAR_SCALE
+            local py = -(dx * lx + dz * lz) * RADAR_SCALE
 
-    local activePlayers = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
-            activePlayers[p] = true
-            local tRoot = p.Character.HumanoidRootPart
-            local rel = tRoot.Position - myRoot.Position
-            local relFlat = Vector3.new(rel.X, 0, rel.Z)
-
-            -- Проекция на направление взгляда (вперёд) и вправо
-            local forward = relFlat:Dot(lookFlat)
-            local right = relFlat:Dot(rightFlat)
-
-            -- Масштабируем в радиус радара
-            local scale = (RADAR_SIZE - 40) / 2 / RADAR_RANGE
-            local px = right * scale
-            local py = -forward * scale -- вперёд = вверх на радаре
-
-            -- Скрываем если вне круга
-            local dist = math.sqrt(px*px + py*py)
-            local maxDist = (RADAR_SIZE - 40) / 2
-            if dist > maxDist then
-                if radarDots[p] and radarDots[p].frame then
-                    radarDots[p].frame.Visible = false
-                end
+            local d = radarDots[p]
+            if px * px + py * py > RADAR_HALF2 then
+                if d then d.frame.Visible = false end
             else
-                local dot = radarDots[p]
-                if not dot then
-                    local frame = Instance.new("Frame")
-                    frame.Size = UDim2.new(0, 7, 0, 7)
-                    frame.BackgroundColor3 = Color3.fromRGB(255, 70, 70)
-                    frame.BorderSizePixel = 0
-                    frame.AnchorPoint = Vector2.new(0.5, 0.5)
-                    frame.Parent = enemyContainer
-                    corner(frame, 4)
-                    local dotStroke = Instance.new("UIStroke")
-                    dotStroke.Color = Color3.fromRGB(0, 0, 0)
-                    dotStroke.Thickness = 1
-                    dotStroke.Transparency = 0.5
-                    dotStroke.Parent = frame
-                    radarDots[p] = { frame = frame, stroke = dotStroke }
+                if not d or not d.frame.Parent then
+                    d = newRadarDot()
+                    radarDots[p] = d
                 end
-                local f = radarDots[p].frame
+                local f = d.frame
                 f.Visible = true
                 f.Position = UDim2.new(0.5, px, 0.5, py)
             end
         end
     end
 
-    -- Удаляем точки для вышедших игроков
-    for p, dot in pairs(radarDots) do
-        if not activePlayers[p] then
-            if dot.frame then dot.frame:Destroy() end
+    for p, d in pairs(radarDots) do
+        if not active[p] then
+            d.frame:Destroy()
             radarDots[p] = nil
         end
     end
 end
 
--- Запуск обновления радара каждый кадр
-RunService.RenderStepped:Connect(updateRadar)
+conn(RunService.RenderStepped:Connect(function(dt)
+    radarClock += dt
+    if radarClock < RADAR_STEP then return end
+    radarClock -= RADAR_STEP
+    updateRadar()
+end))
+
+-- forward declarations: профиль строится ниже, при сборке страниц
+local profileStroke, profileName
 
 -- ================== UI COLORS ==================
 local function updateUIColors()
@@ -1152,12 +1509,8 @@ local function updateUIColors()
     leftBtn.BackgroundColor3 = state.uiButtonColor
     rightBtn.BackgroundColor3 = state.uiButtonColor
     tabTitle.TextColor3 = state.uiTextColor
-    
-    for _, dot in ipairs(dots) do
-        if dot.BackgroundColor3 ~= state.uiAccentColor then
-            dot.BackgroundColor3 = state.uiButtonColor
-        end
-    end
+
+    updateTabs() -- пересобрать подсветку точек после смены акцента
 
     radarStroke.Color = state.uiAccentColor
     radarToggle.BackgroundColor3 = state.uiButtonColor
@@ -1165,17 +1518,19 @@ local function updateUIColors()
     radarShowBtn.BackgroundColor3 = state.uiBgColor
     radarShowBtn.TextColor3 = state.uiAccentColor
     showStroke.Color = state.uiAccentColor
+    if profileStroke then profileStroke.Color = state.uiAccentColor end
+    if profileName then profileName.TextColor3 = state.uiAccentColor end
 
     for _, page in ipairs(pages) do
         page.ScrollBarImageColor3 = state.uiAccentColor
         for _, child in ipairs(page:GetChildren()) do
-            if child:IsA("TextLabel") and child.Text ~= "" then 
+            if child:IsA("TextLabel") and child.Text ~= "" then
                 child.TextColor3 = state.uiAccentColor
             elseif child:IsA("TextButton") then
-                if child.Text:find("ON") then 
-                    child.TextColor3 = state.uiAccentColor 
-                else 
-                    child.TextColor3 = state.uiTextColor 
+                if child.Text:find("ON") then
+                    child.TextColor3 = state.uiAccentColor
+                else
+                    child.TextColor3 = state.uiTextColor
                 end
                 child.BackgroundColor3 = state.uiButtonColor
             end
@@ -1185,6 +1540,82 @@ end
 
 -- ================== BUILD PAGES ==================
 -- PAGE 1: ESP & Auras
+-- ===== Профиль: аватар в полный рост =====
+local profileFrame = Instance.new("Frame")
+profileFrame.Name = "VoidPulseProfile"
+profileFrame.Size = UDim2.new(1, -4, 0, 170)
+profileFrame.BackgroundColor3 = state.uiButtonColor
+profileFrame.BackgroundTransparency = 0.15
+profileFrame.BorderSizePixel = 0
+profileFrame.LayoutOrder = nextOrder()
+profileFrame.Parent = page1
+corner(profileFrame, 8)
+
+profileStroke = Instance.new("UIStroke")
+profileStroke.Color = state.uiAccentColor
+profileStroke.Thickness = 1
+profileStroke.Transparency = 0.4
+profileStroke.Parent = profileFrame
+
+local profileAvatar = Instance.new("ImageLabel")
+profileAvatar.Name = "VoidPulseProfileAvatar"
+profileAvatar.Size = UDim2.new(0, 120, 1, -12)
+profileAvatar.Position = UDim2.new(0, 6, 0, 6)
+profileAvatar.BackgroundTransparency = 1
+profileAvatar.Image = "rbxthumb://type=Avatar&id=" .. tostring(LocalPlayer.UserId) .. "&w=420&h=420"
+profileAvatar.ScaleType = Enum.ScaleType.Fit
+profileAvatar.Parent = profileFrame
+
+profileName = Instance.new("TextLabel")
+profileName.Size = UDim2.new(1, -140, 0, 26)
+profileName.Position = UDim2.new(0, 132, 0, 16)
+profileName.BackgroundTransparency = 1
+profileName.Text = LocalPlayer.DisplayName
+profileName.TextColor3 = state.uiAccentColor
+profileName.Font = Enum.Font.GothamBold
+profileName.TextSize = 18
+profileName.TextXAlignment = Enum.TextXAlignment.Left
+profileName.TextTruncate = Enum.TextTruncate.AtEnd
+profileName.Parent = profileFrame
+
+local profileUser = Instance.new("TextLabel")
+profileUser.Size = UDim2.new(1, -140, 0, 18)
+profileUser.Position = UDim2.new(0, 132, 0, 44)
+profileUser.BackgroundTransparency = 1
+profileUser.Text = "@" .. LocalPlayer.Name .. "  |  ID " .. tostring(LocalPlayer.UserId)
+profileUser.TextColor3 = state.uiTextColor
+profileUser.Font = Enum.Font.Gotham
+profileUser.TextSize = 12
+profileUser.TextXAlignment = Enum.TextXAlignment.Left
+profileUser.TextTruncate = Enum.TextTruncate.AtEnd
+profileUser.Parent = profileFrame
+
+local profileHint = Instance.new("TextLabel")
+profileHint.Size = UDim2.new(1, -140, 0, 18)
+profileHint.Position = UDim2.new(0, 132, 0, 68)
+profileHint.BackgroundTransparency = 1
+profileHint.Text = "Полный рост | обновляется при запуске"
+profileHint.TextColor3 = Color3.fromRGB(150, 150, 160)
+profileHint.Font = Enum.Font.Gotham
+profileHint.TextSize = 11
+profileHint.TextXAlignment = Enum.TextXAlignment.Left
+profileHint.TextTruncate = Enum.TextTruncate.AtEnd
+profileHint.Parent = profileFrame
+
+-- мгновенный rbxthumb уже стоит, затем официальный thumbnail, если API ответит
+task.spawn(function()
+    local ok, image = pcall(function()
+        return Players:GetUserThumbnailAsync(
+            LocalPlayer.UserId,
+            Enum.ThumbnailType.Avatar,
+            Enum.ThumbnailSize.Size420x420
+        )
+    end)
+    if ok and type(image) == "string" and image ~= "" then
+        profileAvatar.Image = image
+    end
+end)
+
 sectionLabel("ESP", page1)
 toggleButton("ESP", state.espEnabled, function(on) state.espEnabled = on; refreshESP() end, page1)
 sectionLabel("ESP Outline Color", page1)
@@ -1195,32 +1626,96 @@ colorRow(function(c) state.espFill = c; updateESPColors() end, page1)
 sectionLabel("3D Auras", page1)
 toggleButton("Halo", state.haloEnabled, function(on)
     state.haloEnabled = on
-    if on then if LocalPlayer.Character then safe(createHalo, LocalPlayer.Character) end else destroyHalo() end
+    if on then
+        if LocalPlayer.Character then safe(createHalo, LocalPlayer.Character) end
+    else
+        destroyHalo()
+    end
 end, page1)
 colorRow(function(c) setHaloColor(c) end, page1)
 
 toggleButton("Spirals", state.spiralEnabled, function(on)
     state.spiralEnabled = on
-    if on then if LocalPlayer.Character then safe(createSpiral, LocalPlayer.Character) end else destroySpiral() end
+    if on then
+        if LocalPlayer.Character then safe(createSpiral, LocalPlayer.Character) end
+    else
+        destroySpiral()
+    end
 end, page1)
 colorRow(function(c) setSpiralColor(c) end, page1)
 
 toggleButton("Sticks", state.sticksEnabled, function(on)
     state.sticksEnabled = on
-    if on then if LocalPlayer.Character then safe(createSticks, LocalPlayer.Character) end else destroySticks() end
+    if on then
+        if LocalPlayer.Character then safe(createSticks, LocalPlayer.Character) end
+    else
+        destroySticks()
+    end
 end, page1)
 colorRow(function(c) setSticksColor(c) end, page1)
 
 toggleButton("Horizontal Sticks", state.hSticksEnabled, function(on)
     state.hSticksEnabled = on
-    if on then if LocalPlayer.Character then safe(createHSticks, LocalPlayer.Character) end else destroyHSticks() end
+    if on then
+        if LocalPlayer.Character then safe(createHSticks, LocalPlayer.Character) end
+    else
+        destroyHSticks()
+    end
 end, page1)
 colorRow(function(c) setHSticksColor(c) end, page1)
 
--- ================== QUICK ACTIONS (PAGE 1) ==================
-sectionLabel("Quick Actions", page1)
-local orbitQuickBtn = makeButton("", page1)
-local function refreshOrbitQuickBtn()
+-- PAGE 1 (дополнение): Sky & Time + цвет атмосферы
+sectionLabel("Sky & Time", page1)
+local skyButtons = {
+    { "Day", "Day" }, { "Night", "Night" }, { "Sunset", "Sunset" },
+    { "Space", "Space" }, { "Default", "Default" }
+}
+for _, data in ipairs(skyButtons) do
+    local b = makeButton(data[1], page1)
+    b.MouseButton1Click:Connect(function() applySky(data[2]) end)
+end
+sectionLabel("Sky / Atmosphere Color", page1)
+colorRow(function(c) applySkyColor(c) end, page1)
+
+-- PAGE 2: Utilities (speed / fov / noclip / anti-afk / fog / quick actions / tp / orbit)
+sectionLabel("Movement", page2)
+toggleButton("Speed Hack", state.speedEnabled, function(on)
+    setSpeedHack(on)
+    saveSettings()
+end, page2)
+numberRow("Speed (16-200)", function() return state.speedValue end, 16, 200, function(n)
+    state.speedValue = n
+    if state.speedEnabled then
+        local h = getHumanoid()
+        if h then h.WalkSpeed = n end
+    end
+end, page2)
+toggleButton("Noclip", state.noclip, function(on) setNoclip(on) end, page2)
+
+sectionLabel("Camera / FOV", page2)
+toggleButton("FOV", state.fovEnabled, function(on)
+    state.fovEnabled = on
+    applyFOV()
+    saveSettings()
+end, page2)
+numberRow("FOV (40-120)", function() return state.fovValue end, 40, 120, function(n)
+    state.fovValue = n
+    applyFOV()
+end, page2)
+toggleButton("Screen Stretch (FOV x1.35)", state.stretchEnabled, function(on)
+    state.stretchEnabled = on
+    applyFOV()
+    saveSettings()
+end, page2)
+
+sectionLabel("Utilities", page2)
+toggleButton("Anti-AFK", state.antiAfk, function(on) setAntiAfk(on) end, page2)
+toggleButton("Gray Fog", state.grayFogEnabled, function(on) setGrayFog(on) end, page2)
+
+sectionLabel("Quick Actions", page2)
+local orbitQuickBtn = makeButton("", page2)
+
+function refreshOrbitQuickBtn()
     orbitQuickBtn.Text = "Orbit Player: " .. (orbitRunning and "ON" or "OFF") .. "  [O]"
     orbitQuickBtn.TextColor3 = orbitRunning and state.uiAccentColor or state.uiTextColor
     orbitQuickBtn.BackgroundColor3 = orbitRunning and Color3.fromRGB(30, 55, 35) or state.uiButtonColor
@@ -1228,41 +1723,16 @@ end
 refreshOrbitQuickBtn()
 
 orbitQuickBtn.MouseButton1Click:Connect(function()
-    orbitRunning = not orbitRunning
     if orbitRunning then
-        startOrbit(state.orbitTarget or "")
-    else
         stopOrbit()
+    else
+        startOrbit(state.orbitTarget or "")
     end
-    refreshOrbitQuickBtn()
-    if _G.UtilityRefreshOrbitBtn then _G.UtilityRefreshOrbitBtn() end
     saveSettings()
 end)
-_G.UtilityRefreshOrbitQuickBtn = refreshOrbitQuickBtn
 
--- PAGE 2: Utilities & Sky
-sectionLabel("Movement", page2)
-toggleButton("Noclip", state.noclip, function(on) setNoclip(on) end, page2)
-
-sectionLabel("Utilities", page2)
-toggleButton("Anti-AFK", state.antiAfk, function(on) setAntiAfk(on) end, page2)
-toggleButton("Gray Fog", state.grayFogEnabled, function(on) setGrayFog(on) end, page2) -- ДОБАВЛЕНО: Кнопка тумана
-
-sectionLabel("Sky & Time", page2)
-local skyButtons = {
-    {"Day", "Day"}, {"Night", "Night"}, {"Sunset", "Sunset"},
-    {"Space", "Space"}, {"Default", "Default"}
-}
-for _, data in ipairs(skyButtons) do
-    local b = makeButton(data[1], page2)
-    b.MouseButton1Click:Connect(function() applySky(data[2]) end)
-end
-sectionLabel("Sky / Atmosphere Color", page2)
-colorRow(function(c) applySkyColor(c) end, page2)
-
--- PAGE 3: Players & UI
--- ===== Сворачиваемый список игроков (TP) =====
-local _, tpContainer = collapsibleSection("Players (TP)", page3, state.uiPlayersOpen, function(open)
+-- ===== Players (TP) — вкладка Utilities =====
+local _, tpContainer = collapsibleSection("Players (TP)", page2, state.uiPlayersOpen, function(open)
     state.uiPlayersOpen = open
 end)
 
@@ -1274,7 +1744,8 @@ playerListFrame.BackgroundTransparency = 1
 playerListFrame.LayoutOrder = nextOrder()
 playerListFrame.Parent = tpContainer
 local plLayout = Instance.new("UIListLayout")
-plLayout.Padding = UDim.new(0, 4); plLayout.SortOrder = Enum.SortOrder.LayoutOrder
+plLayout.Padding = UDim.new(0, 4)
+plLayout.SortOrder = Enum.SortOrder.LayoutOrder
 plLayout.Parent = playerListFrame
 
 local function refreshPlayerList()
@@ -1284,10 +1755,16 @@ local function refreshPlayerList()
     for i, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer then
             local b = Instance.new("TextButton")
-            b.Size = UDim2.new(1, 0, 0, 28); b.BackgroundColor3 = state.uiButtonColor
-            b.BorderSizePixel = 0; b.Text = "TP → " .. p.Name
-            b.TextColor3 = state.uiTextColor; b.Font = Enum.Font.Gotham; b.TextSize = 12
-            b.AutoButtonColor = true; b.LayoutOrder = i; b.Parent = playerListFrame
+            b.Size = UDim2.new(1, 0, 0, 28)
+            b.BackgroundColor3 = state.uiButtonColor
+            b.BorderSizePixel = 0
+            b.Text = "TP → " .. p.Name
+            b.TextColor3 = state.uiTextColor
+            b.Font = Enum.Font.Gotham
+            b.TextSize = 12
+            b.AutoButtonColor = true
+            b.LayoutOrder = i
+            b.Parent = playerListFrame
             corner(b, 6)
             b.MouseButton1Click:Connect(function() safe(teleportTo, p) end)
         end
@@ -1296,8 +1773,14 @@ end
 
 refreshBtn.MouseButton1Click:Connect(refreshPlayerList)
 safe(refreshPlayerList)
-Players.PlayerAdded:Connect(function() task.wait(0.2) safe(refreshPlayerList) end)
-Players.PlayerRemoving:Connect(function() task.wait(0.2) safe(refreshPlayerList) end)
+conn(Players.PlayerAdded:Connect(function()
+    task.wait(0.2)
+    safe(refreshPlayerList)
+end))
+conn(Players.PlayerRemoving:Connect(function()
+    task.wait(0.2)
+    safe(refreshPlayerList)
+end))
 
 sectionLabel("Server", page3)
 local rejoinBtn = makeButton("Rejoin Server", page3)
@@ -1310,8 +1793,8 @@ colorRow(function(c) state.uiBgColor = c; updateUIColors() end, page3)
 sectionLabel("Accent Color", page3)
 colorRow(function(c) state.uiAccentColor = c; updateUIColors() end, page3)
 
--- ===== Сворачиваемая секция Orbit Player =====
-local _, orbitContainer = collapsibleSection("Orbit Player", page3, state.uiOrbitOpen, function(open)
+-- ===== Сворачиваемая секция Orbit Player (перенесено в Utilities) =====
+local _, orbitContainer = collapsibleSection("Orbit Player", page2, state.uiOrbitOpen, function(open)
     state.uiOrbitOpen = open
 end)
 
@@ -1342,7 +1825,8 @@ orbitTargetsFrame.BackgroundTransparency = 1
 orbitTargetsFrame.LayoutOrder = nextOrder()
 orbitTargetsFrame.Parent = orbitContainer
 local otLayout = Instance.new("UIListLayout")
-otLayout.Padding = UDim.new(0, 4); otLayout.SortOrder = Enum.SortOrder.LayoutOrder
+otLayout.Padding = UDim.new(0, 4)
+otLayout.SortOrder = Enum.SortOrder.LayoutOrder
 otLayout.Parent = orbitTargetsFrame
 
 local function refreshOrbitTargets()
@@ -1359,8 +1843,11 @@ local function refreshOrbitTargets()
             b.BorderSizePixel = 0
             b.Text = (isSel and "★ " or "○ ") .. p.Name
             b.TextColor3 = isSel and state.uiAccentColor or state.uiTextColor
-            b.Font = Enum.Font.Gotham; b.TextSize = 12
-            b.AutoButtonColor = true; b.LayoutOrder = i; b.Parent = orbitTargetsFrame
+            b.Font = Enum.Font.Gotham
+            b.TextSize = 12
+            b.AutoButtonColor = true
+            b.LayoutOrder = i
+            b.Parent = orbitTargetsFrame
             corner(b, 6)
             b.MouseButton1Click:Connect(function()
                 state.orbitTarget = p.Name
@@ -1374,22 +1861,19 @@ local function refreshOrbitTargets()
 end
 
 local orbitBtn = makeButton("", orbitContainer)
-local function refreshOrbitBtn()
+
+function refreshOrbitBtn()
     orbitBtn.Text = "Orbit: " .. (orbitRunning and "ON" or "OFF")
     orbitBtn.TextColor3 = orbitRunning and state.uiAccentColor or state.uiTextColor
 end
 refreshOrbitBtn()
-_G.UtilityRefreshOrbitBtn = refreshOrbitBtn
 
 orbitBtn.MouseButton1Click:Connect(function()
-    orbitRunning = not orbitRunning
     if orbitRunning then
-        startOrbit(state.orbitTarget or "")
-    else
         stopOrbit()
+    else
+        startOrbit(state.orbitTarget or "")
     end
-    refreshOrbitBtn()
-    if _G.UtilityRefreshOrbitQuickBtn then _G.UtilityRefreshOrbitQuickBtn() end
     saveSettings()
 end)
 
@@ -1409,14 +1893,7 @@ quickOrbitBtn.MouseButton1Click:Connect(function()
     if nearest then
         targetBox.Text = nearest.Name
         state.orbitTarget = nearest.Name
-        if not orbitRunning then
-            orbitRunning = true
-            startOrbit(nearest.Name)
-            refreshOrbitBtn()
-            if _G.UtilityRefreshOrbitQuickBtn then _G.UtilityRefreshOrbitQuickBtn() end
-        else
-            startOrbit(nearest.Name)
-        end
+        startOrbit(nearest.Name)
         refreshOrbitTargets()
         saveSettings()
     end
@@ -1487,8 +1964,14 @@ radiusBox.FocusLost:Connect(function()
 end)
 
 safe(refreshOrbitTargets)
-Players.PlayerAdded:Connect(function() task.wait(0.2) safe(refreshOrbitTargets) end)
-Players.PlayerRemoving:Connect(function() task.wait(0.2) safe(refreshOrbitTargets) end)
+conn(Players.PlayerAdded:Connect(function()
+    task.wait(0.2)
+    safe(refreshOrbitTargets)
+end))
+conn(Players.PlayerRemoving:Connect(function()
+    task.wait(0.2)
+    safe(refreshOrbitTargets)
+end))
 
 sectionLabel("Settings", page3)
 local resetBtn = makeButton("Reset Settings", page3)
@@ -1497,8 +1980,9 @@ resetBtn.TextColor3 = Color3.fromRGB(255, 150, 150)
 resetBtn.MouseButton1Click:Connect(function()
     state = {}
     for k, v in pairs(defaultState) do state[k] = v end
-    stopOrbit()
-    saveSettings(); gui:Destroy()
+    saveSettingsNow()
+    destroyAll()
+    warn("[VoidPulse] настройки сброшены, GUI закрыт. Запусти скрипт заново.")
 end)
 
 -- ================== INIT ==================
@@ -1512,41 +1996,94 @@ task.spawn(function()
     if state.sticksEnabled and LocalPlayer.Character then safe(createSticks, LocalPlayer.Character) end
     if state.hSticksEnabled and LocalPlayer.Character then safe(createHSticks, LocalPlayer.Character) end
     if state.noclip then setNoclip(true) end
+    if state.speedEnabled then setSpeedHack(true) end
+    if state.fovEnabled or state.stretchEnabled then applyFOV() end
     if state.antiAfk then setAntiAfk(true) end
-    if state.skyMode then applySky(state.skyMode) end
-    if state.grayFogEnabled then setGrayFog(true) end -- ДОБАВЛЕНО: Применяем туман при загрузке
+    if state.skyMode then safe(applySky, state.skyMode) end
     updateUIColors()
 end)
 
 -- ================== K + O + Drag ==================
-UIS.InputBegan:Connect(function(input, processed)
+conn(UIS.InputBegan:Connect(function(input, processed)
     if processed then return end
-    if input.KeyCode == Enum.KeyCode.K then main.Visible = not main.Visible end
+    if input.KeyCode == Enum.KeyCode.K then
+        main.Visible = not main.Visible
+    end
     if input.KeyCode == Enum.KeyCode.O then
-        orbitRunning = not orbitRunning
         if orbitRunning then
-            startOrbit(state.orbitTarget or "")
-        else
             stopOrbit()
+        else
+            startOrbit(state.orbitTarget or "")
         end
-        if _G.UtilityRefreshOrbitBtn then _G.UtilityRefreshOrbitBtn() end
-        if _G.UtilityRefreshOrbitQuickBtn then _G.UtilityRefreshOrbitQuickBtn() end
         saveSettings()
     end
-end)
+end))
 
 local dragging, dragStart, startPos
 header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true; dragStart = input.Position; startPos = main.Position
+        dragging = true
+        dragStart = input.Position
+        startPos = main.Position
     end
 end)
-UIS.InputChanged:Connect(function(input)
+conn(UIS.InputChanged:Connect(function(input)
     if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local delta = input.Position - dragStart
         main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
     end
-end)
-UIS.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
-end)
+end))
+conn(UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end))
+
+-- ================== CLEANUP ==================
+destroyAll = function()
+    for i = 1, #conns do
+        pcall(function() conns[i]:Disconnect() end)
+    end
+    conns = {}
+
+    pcall(destroyHalo)
+    pcall(destroySpiral)
+    pcall(destroySticks)
+    pcall(destroyHSticks)
+    pcall(clearESP)
+
+    if orbitConn then orbitConn:Disconnect(); orbitConn = nil end
+    if noclipConn then noclipConn:Disconnect(); noclipConn = nil end
+    if noclipChildConn then noclipChildConn:Disconnect(); noclipChildConn = nil end
+    for p in pairs(noclipSaved) do
+        if p.Parent then p.CanCollide = true end
+    end
+    noclipSaved = {}
+    if speedConn then speedConn:Disconnect(); speedConn = nil end
+    local cam = workspace.CurrentCamera
+    if cam then cam.FieldOfView = FOV_DEFAULT end
+    if antiAfkThread then
+        state.antiAfk = false
+        pcall(task.cancel, antiAfkThread)
+        antiAfkThread = nil
+    end
+
+    Lighting.ClockTime = LIGHT0.clock
+    Lighting.Brightness = LIGHT0.brightness
+    Lighting.Ambient = LIGHT0.ambient
+    Lighting.OutdoorAmbient = LIGHT0.outdoor
+    Lighting.EnvironmentDiffuseScale = LIGHT0.diffuse
+    Lighting.EnvironmentSpecularScale = LIGHT0.specular
+
+    for _, n in ipairs({ "UtilityAtmosphere", "UtilitySky", "UtilityColorCorrection", "UtilityBloom", "UtilityGrayFog" }) do
+        local o = Lighting:FindFirstChild(n)
+        if o then o:Destroy() end
+    end
+
+    if gui then gui:Destroy() end
+    if GENV.VoidPulse then GENV.VoidPulse = nil end
+end
+
+GENV.VoidPulse = { destroy = destroyAll }
+
+print("[VoidPulse] ready | K = menu, O = orbit | build 2")
