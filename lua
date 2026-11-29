@@ -1692,6 +1692,128 @@ numberRow("Speed (16-200)", function() return state.speedValue end, 16, 200, fun
 end, page2)
 toggleButton("Noclip", state.noclip, function(on) setNoclip(on) end, page2)
 
+-- ================== FLY (вставка в Utilities) ==================
+local flyEnabled, flySpeed = false, 100
+local flyConn, flyVelocity, flyGyro = nil, nil, nil
+
+local function flyGetRoot()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function flyStop()
+    flyEnabled = false
+    if flyConn then flyConn:Disconnect(); flyConn = nil end
+    if flyVelocity then flyVelocity:Destroy(); flyVelocity = nil end
+    if flyGyro then flyGyro:Destroy(); flyGyro = nil end
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then hum.PlatformStand = false end
+end
+
+local function flyStart()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return false end
+
+    flyStop()
+    flyEnabled = true
+    hum.PlatformStand = true
+
+    flyVelocity = Instance.new("BodyVelocity")
+    flyVelocity.Name = "VoidPulseFly"
+    flyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    flyVelocity.Velocity = Vector3.zero
+    flyVelocity.P = 1250
+    flyVelocity.Parent = root
+
+    flyGyro = Instance.new("BodyGyro")
+    flyGyro.Name = "VoidPulseFlyGyro"
+    flyGyro.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+    flyGyro.P = 3000
+    flyGyro.D = 100
+    flyGyro.CFrame = root.CFrame
+    flyGyro.Parent = root
+
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not flyEnabled then return end
+        local r = flyGetRoot()
+        local cam = workspace.CurrentCamera
+        if not r or not cam then return end
+
+        local camCF = cam.CFrame
+        local look = camCF.LookVector
+        local right = camCF.RightVector
+        local move = Vector3.new(0, 0, 0)
+
+        if UIS:IsKeyDown(Enum.KeyCode.W) then move = move + look end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then move = move - look end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then move = move + right end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then move = move - right end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then move = move + Vector3.new(0, 1, 0) end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move = move - Vector3.new(0, 1, 0) end
+
+        if move.Magnitude > 0 then
+            move = move.Unit * flySpeed
+        end
+        if flyVelocity then flyVelocity.Velocity = move end
+        if flyGyro then
+            local flat = Vector3.new(look.X, 0, look.Z)
+            if flat.Magnitude > 0.01 then
+                flyGyro.CFrame = CFrame.new(r.Position, r.Position + flat)
+            end
+        end
+    end)
+    return true
+end
+
+toggleButton("Fly", false, function(on)
+    if on then
+        if not flyStart() then warn("[VoidPulse] fly: персонаж не готов, включи ещё раз") end
+    else
+        flyStop()
+    end
+end, page2)
+
+local flySpeedLbl = Instance.new("TextLabel")
+flySpeedLbl.Size = UDim2.new(1, 0, 0, 16)
+flySpeedLbl.BackgroundTransparency = 1
+flySpeedLbl.Text = "Fly Speed (10-500)"
+flySpeedLbl.TextColor3 = state.uiAccentColor
+flySpeedLbl.Font = Enum.Font.Gotham
+flySpeedLbl.TextSize = 11
+flySpeedLbl.TextXAlignment = Enum.TextXAlignment.Left
+flySpeedLbl.LayoutOrder = nextOrder()
+flySpeedLbl.Parent = page2
+
+local flySpeedBox = Instance.new("TextBox")
+flySpeedBox.Size = UDim2.new(1, 0, 0, 28)
+flySpeedBox.BackgroundColor3 = state.uiButtonColor
+flySpeedBox.BorderSizePixel = 0
+flySpeedBox.Text = tostring(flySpeed)
+flySpeedBox.TextColor3 = state.uiTextColor
+flySpeedBox.Font = Enum.Font.Gotham
+flySpeedBox.TextSize = 13
+flySpeedBox.LayoutOrder = nextOrder()
+flySpeedBox.Parent = page2
+corner(flySpeedBox, 6)
+
+flySpeedBox.FocusLost:Connect(function()
+    local n = tonumber(flySpeedBox.Text)
+    if n and n >= 10 and n <= 500 then
+        flySpeed = n
+    else
+        flySpeedBox.Text = tostring(flySpeed)
+    end
+end)
+
+-- авто-возврат полёта после респавна
+local flyRespawnConn = LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.4)
+    if flyEnabled then flyStart() end
+end)
+
 sectionLabel("Camera / FOV", page2)
 toggleButton("FOV", state.fovEnabled, function(on)
     state.fovEnabled = on
