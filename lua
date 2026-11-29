@@ -258,8 +258,8 @@ gui.DisplayOrder = 10
 gui.Parent = playerGui
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 999, 0, 500)
-main.Position = UDim2.new(0, 30, 0.5, -240)
+main.Size = UDim2.new(0, 1020, 0, 560)
+main.Position = UDim2.new(0, 30, 0.5, -270)
 main.BackgroundColor3 = state.uiBgColor
 main.BorderSizePixel = 0
 main.Visible = false
@@ -274,7 +274,7 @@ stroke.Transparency = 0.5
 stroke.Parent = main
 
 local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 32)
+header.Size = UDim2.new(1, 0, 0, 36)
 header.BackgroundColor3 = state.uiHeaderColor
 header.BorderSizePixel = 0
 header.ZIndex = 2
@@ -289,8 +289,8 @@ headerGradient.Enabled = false
 headerGradient.Parent = header
 
 local headerAccent = Instance.new("Frame")
-headerAccent.Size = UDim2.new(0, 3, 0, 16)
-headerAccent.Position = UDim2.new(0, 8, 0.5, -8)
+headerAccent.Size = UDim2.new(0, 4, 0, 18)
+headerAccent.Position = UDim2.new(0, 8, 0.5, -9)
 headerAccent.BackgroundColor3 = state.uiAccentColor
 headerAccent.BorderSizePixel = 0
 headerAccent.ZIndex = 3
@@ -304,7 +304,7 @@ headerLabel.BackgroundTransparency = 1
 headerLabel.Text = "VoidPulse v2"
 headerLabel.TextColor3 = state.uiAccentColor
 headerLabel.Font = Enum.Font.GothamBold
-headerLabel.TextSize = 14
+headerLabel.TextSize = 16
 headerLabel.TextXAlignment = Enum.TextXAlignment.Left
 headerLabel.ZIndex = 3
 headerLabel.Parent = header
@@ -322,14 +322,14 @@ headerVersion.ZIndex = 3
 headerVersion.Parent = header
 
 local headerClose = Instance.new("TextButton")
-headerClose.Size = UDim2.new(0, 22, 0, 22)
-headerClose.Position = UDim2.new(1, -30, 0.5, -11)
+headerClose.Size = UDim2.new(0, 26, 0, 26)
+headerClose.Position = UDim2.new(1, -34, 0.5, -13)
 headerClose.BackgroundColor3 = state.uiButtonColor
 headerClose.BorderSizePixel = 0
 headerClose.Text = "×"
 headerClose.TextColor3 = state.uiTextColor
 headerClose.Font = Enum.Font.GothamBold
-headerClose.TextSize = 16
+headerClose.TextSize = 18
 headerClose.ZIndex = 3
 headerClose.Parent = header
 corner(headerClose, 6)
@@ -339,46 +339,46 @@ end)
 
 -- ================== TAB SWITCHER ==================
 local tabSwitcher = Instance.new("Frame")
-tabSwitcher.Size = UDim2.new(1, -20, 0, 36)
-tabSwitcher.Position = UDim2.new(0, 10, 0, 40)
+tabSwitcher.Size = UDim2.new(1, -20, 0, 40)
+tabSwitcher.Position = UDim2.new(0, 10, 0, 48)
 tabSwitcher.BackgroundTransparency = 1
 tabSwitcher.Parent = main
 
 local leftBtn = Instance.new("TextButton")
-leftBtn.Size = UDim2.new(0, 36, 1, 0)
+leftBtn.Size = UDim2.new(0, 42, 1, 0)
 leftBtn.BackgroundColor3 = state.uiButtonColor
 leftBtn.Text = "<"
 leftBtn.TextColor3 = state.uiTextColor
 leftBtn.Font = Enum.Font.GothamBold
-leftBtn.TextSize = 18
+leftBtn.TextSize = 20
 leftBtn.Parent = tabSwitcher
 corner(leftBtn, 8)
 
 local rightBtn = Instance.new("TextButton")
-rightBtn.Size = UDim2.new(0, 36, 1, 0)
-rightBtn.Position = UDim2.new(1, -36, 0, 0)
+rightBtn.Size = UDim2.new(0, 42, 1, 0)
+rightBtn.Position = UDim2.new(1, -42, 0, 0)
 rightBtn.BackgroundColor3 = state.uiButtonColor
 rightBtn.Text = ">"
 rightBtn.TextColor3 = state.uiTextColor
 rightBtn.Font = Enum.Font.GothamBold
-rightBtn.TextSize = 18
+rightBtn.TextSize = 20
 rightBtn.Parent = tabSwitcher
 corner(rightBtn, 8)
 
 local tabTitle = Instance.new("TextLabel")
-tabTitle.Size = UDim2.new(1, -80, 1, 0)
-tabTitle.Position = UDim2.new(0, 40, 0, 0)
+tabTitle.Size = UDim2.new(1, -100, 1, 0)
+tabTitle.Position = UDim2.new(0, 46, 0, 0)
 tabTitle.BackgroundTransparency = 1
 tabTitle.Text = "MAIN"
 tabTitle.TextColor3 = state.uiTextColor
 tabTitle.Font = Enum.Font.GothamBold
-tabTitle.TextSize = 16
+tabTitle.TextSize = 18
 tabTitle.Parent = tabSwitcher
 
 -- ================== DOTS ==================
 local dotsFrame = Instance.new("Frame")
 dotsFrame.Size = UDim2.new(1, 0, 0, 20)
-dotsFrame.Position = UDim2.new(0, 0, 1, -25)
+dotsFrame.Position = UDim2.new(0, 0, 1, -30)
 dotsFrame.BackgroundTransparency = 1
 dotsFrame.Parent = main
 
@@ -402,8 +402,8 @@ end
 
 -- ================== PAGE CONTAINER ==================
 local pageContainer = Instance.new("Frame")
-pageContainer.Size = UDim2.new(1, -20, 1, -120)
-pageContainer.Position = UDim2.new(0, 10, 0, 85)
+pageContainer.Size = UDim2.new(1, -20, 1, -140)
+pageContainer.Position = UDim2.new(0, 10, 0, 98)
 pageContainer.BackgroundTransparency = 1
 pageContainer.ClipsDescendants = true
 pageContainer.Parent = main
@@ -478,15 +478,15 @@ local function nextOrder() orderCounter += 1; return orderCounter end
 -- заголовок секции: акцентная полоска + текст (без спецсимволов шрифта)
 local function sectionLabel(text, parent)
     local wrap = Instance.new("Frame")
-    wrap.Size = UDim2.new(1, -4, 0, 20)
+    wrap.Size = UDim2.new(1, -4, 0, 26)
     wrap.BackgroundTransparency = 1
     wrap.LayoutOrder = nextOrder()
     wrap.Parent = parent
 
     local bar = Instance.new("Frame")
     bar.Name = "SectionBar"
-    bar.Size = UDim2.new(0, 3, 0, 13)
-    bar.Position = UDim2.new(0, 0, 0.5, -6)
+    bar.Size = UDim2.new(0, 4, 0, 16)
+    bar.Position = UDim2.new(0, 0, 0.5, -8)
     bar.BackgroundColor3 = state.uiAccentColor
     bar.BorderSizePixel = 0
     bar.Parent = wrap
@@ -494,13 +494,13 @@ local function sectionLabel(text, parent)
 
     local lbl = Instance.new("TextLabel")
     lbl.Name = "SectionLabel"
-    lbl.Size = UDim2.new(1, -10, 1, 0)
-    lbl.Position = UDim2.new(0, 9, 0, 0)
+    lbl.Size = UDim2.new(1, -12, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = text
     lbl.TextColor3 = state.uiAccentColor
     lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 12
+    lbl.TextSize = 14
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.Parent = wrap
     return lbl
@@ -520,18 +520,18 @@ end
 
 local function makeButton(text, parent)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -4, 0, 30)
+    btn.Size = UDim2.new(1, -4, 0, 38)
     btn.BackgroundColor3 = state.uiButtonColor
     btn.BorderSizePixel = 0
     btn.Text = text
     btn.TextColor3 = state.uiTextColor
     btn.Font = Enum.Font.Gotham
-    btn.TextSize = 13
+    btn.TextSize = 15
     btn.AutoButtonColor = false
     btn.LayoutOrder = nextOrder()
     btn.Parent = parent
     btn:SetAttribute("baseColor", state.uiButtonColor)
-    corner(btn, 6)
+    corner(btn, 8)
     bindHover(btn)
     return btn
 end
@@ -541,18 +541,18 @@ local function toggleButton(text, initial, callback, parent)
     btn.TextXAlignment = Enum.TextXAlignment.Left
 
     local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0, 10)
-    pad.PaddingRight = UDim.new(0, 52)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 60)
     pad.Parent = btn
 
     local pill = Instance.new("Frame")
     pill.Name = "StatePill"
-    pill.Size = UDim2.new(0, 34, 0, 16)
-    pill.Position = UDim2.new(1, -42, 0.5, -8)
+    pill.Size = UDim2.new(0, 40, 0, 20)
+    pill.Position = UDim2.new(1, -50, 0.5, -10)
     pill.BackgroundColor3 = state.uiButtonColor
     pill.BorderSizePixel = 0
     pill.Parent = btn
-    corner(pill, 8)
+    corner(pill, 10)
 
     local pillLabel = Instance.new("TextLabel")
     pillLabel.Size = UDim2.new(1, 0, 1, 0)
@@ -560,7 +560,7 @@ local function toggleButton(text, initial, callback, parent)
     pillLabel.Text = "OFF"
     pillLabel.TextColor3 = state.uiTextColor
     pillLabel.Font = Enum.Font.GothamBold
-    pillLabel.TextSize = 10
+    pillLabel.TextSize = 11
     pillLabel.Parent = pill
 
     local isOn = initial
@@ -582,25 +582,26 @@ end
 
 local function colorRow(callback, parent)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, -4, 0, 22)
+    row.Size = UDim2.new(1, -4, 0, 32)
     row.BackgroundTransparency = 1
     row.LayoutOrder = nextOrder()
     row.Parent = parent
     local layout = Instance.new("UIListLayout")
     layout.FillDirection = Enum.FillDirection.Horizontal
-    layout.Padding = UDim.new(0, 4)
+    layout.Padding = UDim.new(0, 6)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Parent = row
     for i, c in ipairs(palette) do
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0, 18, 0, 18)
+        b.Size = UDim2.new(0, 26, 0, 26)
         b.BackgroundColor3 = c
         b.BorderSizePixel = 0
         b.Text = ""
         b.AutoButtonColor = false
         b.LayoutOrder = i
         b.Parent = row
-        corner(b, 9)
+        b:SetAttribute("isSwatch", true)
+        corner(b, 13)
         b.MouseButton1Click:Connect(function()
             safe(callback, c)
             saveSettings()
@@ -617,22 +618,22 @@ local function numberRow(text, get, minV, maxV, onChange, parent)
     lbl.Text = text
     lbl.TextColor3 = state.uiAccentColor
     lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 11
+    lbl.TextSize = 13
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.LayoutOrder = nextOrder()
     lbl.Parent = parent
 
     local box = Instance.new("TextBox")
-    box.Size = UDim2.new(1, 0, 0, 28)
+    box.Size = UDim2.new(1, 0, 0, 34)
     box.BackgroundColor3 = state.uiButtonColor
     box.BorderSizePixel = 0
     box.Text = tostring(get())
     box.TextColor3 = state.uiTextColor
     box.Font = Enum.Font.Gotham
-    box.TextSize = 13
+    box.TextSize = 15
     box.LayoutOrder = nextOrder()
     box.Parent = parent
-    corner(box, 6)
+    corner(box, 8)
 
     box.FocusLost:Connect(function()
         local n = tonumber(box.Text)
@@ -649,12 +650,12 @@ end
 -- ================== COLLAPSIBLE SECTION ==================
 local function collapsibleSection(title, parent, startOpen, onToggle)
     local headerBtn = Instance.new("TextButton")
-    headerBtn.Size = UDim2.new(1, -4, 0, 26)
+    headerBtn.Size = UDim2.new(1, -4, 0, 32)
     headerBtn.BackgroundColor3 = state.uiButtonColor
     headerBtn.BorderSizePixel = 0
     headerBtn.TextXAlignment = Enum.TextXAlignment.Left
     headerBtn.Font = Enum.Font.GothamBold
-    headerBtn.TextSize = 12
+    headerBtn.TextSize = 14
     headerBtn.TextColor3 = state.uiAccentColor
     headerBtn.AutoButtonColor = true
     headerBtn.LayoutOrder = nextOrder()
@@ -662,7 +663,7 @@ local function collapsibleSection(title, parent, startOpen, onToggle)
     corner(headerBtn, 6)
 
     local padding = Instance.new("UIPadding")
-    padding.PaddingLeft = UDim.new(0, 10)
+    padding.PaddingLeft = UDim.new(0, 12)
     padding.Parent = headerBtn
 
     local container = Instance.new("Frame")
@@ -1690,7 +1691,7 @@ local function updateUIColors()
         end
         -- кнопки и поля ввода, включая свёрнутые секции (TP / Orbit)
         for _, child in ipairs(page:GetDescendants()) do
-            if child:IsA("TextButton") then
+            if child:IsA("TextButton") and child:GetAttribute("isSwatch") ~= true then
                 child.TextColor3 = state.uiTextColor
                 child:SetAttribute("baseColor", state.uiButtonColor)
                 child.BackgroundColor3 = state.uiButtonColor
@@ -1940,13 +1941,13 @@ local function refreshPlayerList()
     for i, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer then
             local b = Instance.new("TextButton")
-            b.Size = UDim2.new(1, 0, 0, 28)
+            b.Size = UDim2.new(1, 0, 0, 34)
             b.BackgroundColor3 = state.uiButtonColor
             b.BorderSizePixel = 0
             b.Text = "TP → " .. p.Name
             b.TextColor3 = state.uiTextColor
             b.Font = Enum.Font.Gotham
-            b.TextSize = 12
+            b.TextSize = 14
             b.AutoButtonColor = true
             b.LayoutOrder = i
             b.Parent = playerListFrame
@@ -2010,7 +2011,7 @@ local _, orbitContainer = collapsibleSection("Orbit Player", page2, state.uiOrbi
 end)
 
 local targetBox = Instance.new("TextBox")
-targetBox.Size = UDim2.new(1, 0, 0, 30)
+targetBox.Size = UDim2.new(1, 0, 0, 36)
 targetBox.BackgroundColor3 = state.uiButtonColor
 targetBox.BorderSizePixel = 0
 targetBox.PlaceholderText = "Target player name (пусто = вокруг себя)"
@@ -2018,7 +2019,7 @@ targetBox.Text = state.orbitTarget or ""
 targetBox.TextColor3 = state.uiTextColor
 targetBox.PlaceholderColor3 = Color3.fromRGB(120, 120, 120)
 targetBox.Font = Enum.Font.Gotham
-targetBox.TextSize = 12
+targetBox.TextSize = 14
 targetBox.ClearTextOnFocus = false
 targetBox.LayoutOrder = nextOrder()
 targetBox.Parent = orbitContainer
@@ -2049,13 +2050,13 @@ local function refreshOrbitTargets()
         if p ~= LocalPlayer then
             local isSel = (p.Name:lower() == sel)
             local b = Instance.new("TextButton")
-            b.Size = UDim2.new(1, 0, 0, 26)
+            b.Size = UDim2.new(1, 0, 0, 32)
             b.BackgroundColor3 = isSel and Color3.fromRGB(30, 60, 40) or state.uiButtonColor
             b.BorderSizePixel = 0
             b.Text = (isSel and "★ " or "○ ") .. p.Name
             b.TextColor3 = isSel and state.uiAccentColor or state.uiTextColor
             b.Font = Enum.Font.Gotham
-            b.TextSize = 12
+            b.TextSize = 14
             b.AutoButtonColor = true
             b.LayoutOrder = i
             b.Parent = orbitTargetsFrame
@@ -2117,19 +2118,19 @@ speedLbl.BackgroundTransparency = 1
 speedLbl.Text = "Speed (0.5-20)"
 speedLbl.TextColor3 = state.uiAccentColor
 speedLbl.Font = Enum.Font.Gotham
-speedLbl.TextSize = 11
+speedLbl.TextSize = 12
 speedLbl.TextXAlignment = Enum.TextXAlignment.Left
 speedLbl.LayoutOrder = nextOrder()
 speedLbl.Parent = orbitContainer
 
 local speedBox = Instance.new("TextBox")
-speedBox.Size = UDim2.new(1, 0, 0, 28)
+speedBox.Size = UDim2.new(1, 0, 0, 34)
 speedBox.BackgroundColor3 = state.uiButtonColor
 speedBox.BorderSizePixel = 0
 speedBox.Text = tostring(state.orbitSpeed)
 speedBox.TextColor3 = state.uiTextColor
 speedBox.Font = Enum.Font.Gotham
-speedBox.TextSize = 13
+speedBox.TextSize = 15
 speedBox.LayoutOrder = nextOrder()
 speedBox.Parent = orbitContainer
 corner(speedBox, 6)
@@ -2149,19 +2150,19 @@ radiusLbl.BackgroundTransparency = 1
 radiusLbl.Text = "Radius (2-20)"
 radiusLbl.TextColor3 = state.uiAccentColor
 radiusLbl.Font = Enum.Font.Gotham
-radiusLbl.TextSize = 11
+radiusLbl.TextSize = 12
 radiusLbl.TextXAlignment = Enum.TextXAlignment.Left
 radiusLbl.LayoutOrder = nextOrder()
 radiusLbl.Parent = orbitContainer
 
 local radiusBox = Instance.new("TextBox")
-radiusBox.Size = UDim2.new(1, 0, 0, 28)
+radiusBox.Size = UDim2.new(1, 0, 0, 34)
 radiusBox.BackgroundColor3 = state.uiButtonColor
 radiusBox.BorderSizePixel = 0
 radiusBox.Text = tostring(state.orbitRadius)
 radiusBox.TextColor3 = state.uiTextColor
 radiusBox.Font = Enum.Font.Gotham
-radiusBox.TextSize = 13
+radiusBox.TextSize = 15
 radiusBox.LayoutOrder = nextOrder()
 radiusBox.Parent = orbitContainer
 corner(radiusBox, 6)
