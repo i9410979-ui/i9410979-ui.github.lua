@@ -92,6 +92,10 @@ local defaultState = {
     pulseEnabled    = false,
     pulseColor      = Color3.fromRGB(120, 90, 255),
     pulseAlpha      = 80,
+    pulseSpeed      = 60,
+    pulseSize       = 10,
+    pulseCount      = 3,
+    pulseFlat       = false,
 
     fxBloom         = false,
     fxCC            = false,
@@ -155,7 +159,8 @@ local function saveSettingsNow()
         fovEnabled = state.fovEnabled, fovValue = state.fovValue,
         stretchEnabled = state.stretchEnabled,
         pulseEnabled = state.pulseEnabled, pulseColor = colorToTable(state.pulseColor),
-        pulseAlpha = state.pulseAlpha,
+        pulseAlpha = state.pulseAlpha, pulseSpeed = state.pulseSpeed,
+        pulseSize = state.pulseSize, pulseCount = state.pulseCount, pulseFlat = state.pulseFlat,
         fxBloom = state.fxBloom, fxCC = state.fxCC, fxSunRays = state.fxSunRays,
         snowEnabled = state.snowEnabled,
         atmoDensity = state.atmoDensity, atmoHaze = state.atmoHaze,
@@ -221,6 +226,10 @@ local function loadSettings()
     if loaded.pulseEnabled ~= nil then state.pulseEnabled = loaded.pulseEnabled else state.pulseEnabled = defaultState.pulseEnabled end
     state.pulseColor = loaded.pulseColor and tableToColor(loaded.pulseColor) or defaultState.pulseColor
     state.pulseAlpha = tonumber(loaded.pulseAlpha) or defaultState.pulseAlpha
+    state.pulseSpeed = tonumber(loaded.pulseSpeed) or defaultState.pulseSpeed
+    state.pulseSize = tonumber(loaded.pulseSize) or defaultState.pulseSize
+    state.pulseCount = tonumber(loaded.pulseCount) or defaultState.pulseCount
+    if loaded.pulseFlat ~= nil then state.pulseFlat = loaded.pulseFlat else state.pulseFlat = defaultState.pulseFlat end
     if loaded.fxBloom ~= nil then state.fxBloom = loaded.fxBloom else state.fxBloom = defaultState.fxBloom end
     if loaded.fxCC ~= nil then state.fxCC = loaded.fxCC else state.fxCC = defaultState.fxCC end
     if loaded.fxSunRays ~= nil then state.fxSunRays = loaded.fxSunRays else state.fxSunRays = defaultState.fxSunRays end
@@ -863,7 +872,8 @@ local function createPulse(character)
     destroyPulse()
     local root = character:FindFirstChild("HumanoidRootPart")
     if not root then return end
-    for i = 1, 3 do
+    local count = mclamp(math.floor(tonumber(state.pulseCount) or 3), 1, 5)
+    for i = 1, count do
         local p = Instance.new("Part")
         p.Name = "UtilityPulse"
         p.Shape = Enum.PartType.Ball
@@ -877,7 +887,14 @@ local function createPulse(character)
         p.CastShadow = false
         p.Transparency = 1
         p.Parent = character
-        pulseParts[#pulseParts + 1] = { part = p, phase = (i - 1) / 3 }
+        pulseParts[#pulseParts + 1] = { part = p, phase = (i - 1) / count }
+    end
+end
+
+-- пересобрать пульс после смены количества
+local function refreshPulse()
+    if state.pulseEnabled and LocalPlayer.Character then
+        createPulse(LocalPlayer.Character)
     end
 end
 
@@ -1109,13 +1126,19 @@ conn(RunService.RenderStepped:Connect(function(dt)
 
     if pulse then
         local pk = mclamp((tonumber(state.pulseAlpha) or 80) / 100, 0, 1)
+        local pspeed = mclamp((tonumber(state.pulseSpeed) or 60) / 100, 0.05, 5)
+        local pmax = mclamp(tonumber(state.pulseSize) or 10, 1, 60)
         for i = 1, #pulseParts do
             local d = pulseParts[i]
             local part = d.part
             if part and part.Parent then
-                local t = (auraTime * 0.45 + d.phase) % 1
-                local size = 1 + t * 9
-                part.Size = v3(size, size, size)
+                local t = (auraTime * pspeed * 0.8 + d.phase) % 1
+                local size = 1 + t * pmax
+                if state.pulseFlat then
+                    part.Size = v3(size, size * 0.18, size)
+                else
+                    part.Size = v3(size, size, size)
+                end
                 part.Transparency = 1 - pk * (1 - t)
                 part.CFrame = cfNew(rp + v3(0, 0.2, 0))
             end
@@ -2027,6 +2050,19 @@ end, page1)
 colorRow(function(c) setPulseColor(c) end, page1)
 numberRow("Pulse Opacity (0-100)", function() return state.pulseAlpha end, 0, 100, function(n)
     state.pulseAlpha = n
+end, page1)
+numberRow("Pulse Speed (10-300)", function() return state.pulseSpeed end, 10, 300, function(n)
+    state.pulseSpeed = n
+end, page1)
+numberRow("Pulse Size (2-30)", function() return state.pulseSize end, 2, 30, function(n)
+    state.pulseSize = n
+end, page1)
+numberRow("Pulse Count (1-5)", function() return state.pulseCount end, 1, 5, function(n)
+    state.pulseCount = math.floor(n)
+    refreshPulse()
+end, page1)
+toggleButton("Pulse Ring (плоское кольцо)", state.pulseFlat, function(on)
+    state.pulseFlat = on
 end, page1)
 
 -- PAGE 1 (дополнение): Sky & Time + цвет атмосферы
