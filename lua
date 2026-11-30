@@ -91,6 +91,7 @@ local defaultState = {
 
     pulseEnabled    = false,
     pulseColor      = Color3.fromRGB(120, 90, 255),
+    pulseAlpha      = 80,
 
     fxBloom         = false,
     fxCC            = false,
@@ -154,6 +155,7 @@ local function saveSettingsNow()
         fovEnabled = state.fovEnabled, fovValue = state.fovValue,
         stretchEnabled = state.stretchEnabled,
         pulseEnabled = state.pulseEnabled, pulseColor = colorToTable(state.pulseColor),
+        pulseAlpha = state.pulseAlpha,
         fxBloom = state.fxBloom, fxCC = state.fxCC, fxSunRays = state.fxSunRays,
         snowEnabled = state.snowEnabled,
         atmoDensity = state.atmoDensity, atmoHaze = state.atmoHaze,
@@ -218,6 +220,7 @@ local function loadSettings()
     if loaded.stretchEnabled ~= nil then state.stretchEnabled = loaded.stretchEnabled else state.stretchEnabled = defaultState.stretchEnabled end
     if loaded.pulseEnabled ~= nil then state.pulseEnabled = loaded.pulseEnabled else state.pulseEnabled = defaultState.pulseEnabled end
     state.pulseColor = loaded.pulseColor and tableToColor(loaded.pulseColor) or defaultState.pulseColor
+    state.pulseAlpha = tonumber(loaded.pulseAlpha) or defaultState.pulseAlpha
     if loaded.fxBloom ~= nil then state.fxBloom = loaded.fxBloom else state.fxBloom = defaultState.fxBloom end
     if loaded.fxCC ~= nil then state.fxCC = loaded.fxCC else state.fxCC = defaultState.fxCC end
     if loaded.fxSunRays ~= nil then state.fxSunRays = loaded.fxSunRays else state.fxSunRays = defaultState.fxSunRays end
@@ -1105,6 +1108,7 @@ conn(RunService.RenderStepped:Connect(function(dt)
     end
 
     if pulse then
+        local pk = mclamp((tonumber(state.pulseAlpha) or 80) / 100, 0, 1)
         for i = 1, #pulseParts do
             local d = pulseParts[i]
             local part = d.part
@@ -1112,7 +1116,7 @@ conn(RunService.RenderStepped:Connect(function(dt)
                 local t = (auraTime * 0.45 + d.phase) % 1
                 local size = 1 + t * 9
                 part.Size = v3(size, size, size)
-                part.Transparency = 0.1 + t * 0.9
+                part.Transparency = 1 - pk * (1 - t)
                 part.CFrame = cfNew(rp + v3(0, 0.2, 0))
             end
         end
@@ -2021,6 +2025,9 @@ toggleButton("Pulse", state.pulseEnabled, function(on)
     end
 end, page1)
 colorRow(function(c) setPulseColor(c) end, page1)
+numberRow("Pulse Opacity (0-100)", function() return state.pulseAlpha end, 0, 100, function(n)
+    state.pulseAlpha = n
+end, page1)
 
 -- PAGE 1 (дополнение): Sky & Time + цвет атмосферы
 sectionLabel("Sky & Time", page1)
