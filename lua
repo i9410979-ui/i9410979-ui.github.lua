@@ -89,6 +89,19 @@ local defaultState = {
     fovValue        = 70,
     stretchEnabled  = false,
 
+    pulseEnabled    = false,
+    pulseColor      = Color3.fromRGB(120, 90, 255),
+
+    fxBloom         = false,
+    fxCC            = false,
+    fxSunRays       = false,
+    snowEnabled     = false,
+
+    atmoDensity     = 25,
+    atmoHaze        = 15,
+    atmoOffset      = 10,
+    atmoGlare       = 20,
+
     uiOpacity       = 92,
     uiCorner        = 12,
     uiGlow          = false,
@@ -140,6 +153,11 @@ local function saveSettingsNow()
         speedEnabled = state.speedEnabled, speedValue = state.speedValue,
         fovEnabled = state.fovEnabled, fovValue = state.fovValue,
         stretchEnabled = state.stretchEnabled,
+        pulseEnabled = state.pulseEnabled, pulseColor = colorToTable(state.pulseColor),
+        fxBloom = state.fxBloom, fxCC = state.fxCC, fxSunRays = state.fxSunRays,
+        snowEnabled = state.snowEnabled,
+        atmoDensity = state.atmoDensity, atmoHaze = state.atmoHaze,
+        atmoOffset = state.atmoOffset, atmoGlare = state.atmoGlare,
         uiOpacity = state.uiOpacity, uiCorner = state.uiCorner,
         uiGlow = state.uiGlow, uiGradient = state.uiGradient, uiHover = state.uiHover,
         orbitEnabled = state.orbitEnabled, orbitSpeed = state.orbitSpeed,
@@ -198,6 +216,16 @@ local function loadSettings()
     if loaded.fovEnabled ~= nil then state.fovEnabled = loaded.fovEnabled else state.fovEnabled = defaultState.fovEnabled end
     state.fovValue = tonumber(loaded.fovValue) or defaultState.fovValue
     if loaded.stretchEnabled ~= nil then state.stretchEnabled = loaded.stretchEnabled else state.stretchEnabled = defaultState.stretchEnabled end
+    if loaded.pulseEnabled ~= nil then state.pulseEnabled = loaded.pulseEnabled else state.pulseEnabled = defaultState.pulseEnabled end
+    state.pulseColor = loaded.pulseColor and tableToColor(loaded.pulseColor) or defaultState.pulseColor
+    if loaded.fxBloom ~= nil then state.fxBloom = loaded.fxBloom else state.fxBloom = defaultState.fxBloom end
+    if loaded.fxCC ~= nil then state.fxCC = loaded.fxCC else state.fxCC = defaultState.fxCC end
+    if loaded.fxSunRays ~= nil then state.fxSunRays = loaded.fxSunRays else state.fxSunRays = defaultState.fxSunRays end
+    if loaded.snowEnabled ~= nil then state.snowEnabled = loaded.snowEnabled else state.snowEnabled = defaultState.snowEnabled end
+    state.atmoDensity = tonumber(loaded.atmoDensity) or defaultState.atmoDensity
+    state.atmoHaze = tonumber(loaded.atmoHaze) or defaultState.atmoHaze
+    state.atmoOffset = tonumber(loaded.atmoOffset) or defaultState.atmoOffset
+    state.atmoGlare = tonumber(loaded.atmoGlare) or defaultState.atmoGlare
     state.uiOpacity = tonumber(loaded.uiOpacity) or defaultState.uiOpacity
     state.uiCorner = tonumber(loaded.uiCorner) or defaultState.uiCorner
     if loaded.uiGlow ~= nil then state.uiGlow = loaded.uiGlow else state.uiGlow = defaultState.uiGlow end
@@ -772,49 +800,81 @@ conn(Players.PlayerAdded:Connect(watchPlayer))
 conn(Players.PlayerRemoving:Connect(removeESP))
 
 -- ================== 3D AURAS ==================
-local haloParts, spiralParts, stickParts, hStickParts = {}, {}, {}, {}
+local haloParts, spiralParts, stickParts, hStickParts, pulseParts = {}, {}, {}, {}, {}
 
 -- меньше частей -> меньше записей CFrame в кадре
-local HALO_SEGMENTS   = 20
+local HALO_SEGMENTS   = 16
 local SPIRAL_SEGMENTS = 8
 
 local function destroyHalo() for _, d in ipairs(haloParts) do if d.part then d.part:Destroy() end end; haloParts = {} end
 local function destroySpiral() for _, d in ipairs(spiralParts) do if d.part then d.part:Destroy() end end; spiralParts = {} end
 local function destroySticks() for _, d in ipairs(stickParts) do if d.part then d.part:Destroy() end end; stickParts = {} end
 local function destroyHSticks() for _, d in ipairs(hStickParts) do if d.part then d.part:Destroy() end end; hStickParts = {} end
+local function destroyPulse() for _, d in ipairs(pulseParts) do if d.part then d.part:Destroy() end end; pulseParts = {} end
 
-local function setHaloColor(c) state.haloColor = c; for _, d in ipairs(haloParts) do if d.part then d.part.Color = c end end end
+local function setHaloColor(c) state.haloColor = c; for _, d in ipairs(haloParts) do if d.part then d.part.Color = c:Lerp(Color3.new(1, 1, 1), d.tint or 0) end end end
 local function setSpiralColor(c) state.spiralColor = c; for _, d in ipairs(spiralParts) do if d.part then d.part.Color = c end end end
 local function setSticksColor(c) state.sticksColor = c; for _, d in ipairs(stickParts) do if d.part then d.part.Color = c end end end
 local function setHSticksColor(c) state.hSticksColor = c; for _, d in ipairs(hStickParts) do if d.part then d.part.Color = c end end end
+local function setPulseColor(c) state.pulseColor = c; for _, d in ipairs(pulseParts) do if d.part then d.part.Color = c end end end
 
 local function createHalo(character)
     destroyHalo()
     local head = character:FindFirstChild("Head")
     if not head then return end
 
-    local segments = HALO_SEGMENTS
-    local radius = 1.1
-    local thickness = 0.18
-    local segmentLength = (2 * pi * radius) / segments + 0.05
+    -- два кольца: нижнее вращается в одну сторону, верхнее — в другую и светлее
+    local rings = {
+        { radius = 1.05, dir = 1,  yOff = 0,    thickness = 0.16, tint = 0 },
+        { radius = 1.30, dir = -1, yOff = 0.22, thickness = 0.11, tint = 0.45 },
+    }
+    for _, ring in ipairs(rings) do
+        local segs = HALO_SEGMENTS
+        local segmentLength = (2 * pi * ring.radius) / segs + 0.05
+        for i = 1, segs do
+            local p = Instance.new("Part")
+            p.Name = "UtilityHalo"
+            p.Size = Vector3.new(ring.thickness, ring.thickness, segmentLength)
+            p.Material = Enum.Material.Neon
+            p.Color = state.haloColor:Lerp(Color3.new(1, 1, 1), ring.tint)
+            p.CanCollide = false
+            p.CanQuery = false
+            p.CanTouch = false
+            p.Anchored = true
+            p.CastShadow = false
+            p.Parent = character
+            haloParts[#haloParts + 1] = {
+                part = p,
+                baseAngle = (i / segs) * pi * 2,
+                radius = ring.radius,
+                dir = ring.dir,
+                yOff = ring.yOff,
+                tint = ring.tint,
+            }
+        end
+    end
+end
 
-    for i = 1, segments do
+-- «импульс»: расходящиеся кольца-сферы вокруг персонажа
+local function createPulse(character)
+    destroyPulse()
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    for i = 1, 3 do
         local p = Instance.new("Part")
-        p.Name = "UtilityHalo"
-        p.Size = Vector3.new(thickness, thickness, segmentLength)
+        p.Name = "UtilityPulse"
+        p.Shape = Enum.PartType.Ball
+        p.Size = Vector3.new(1, 1, 1)
         p.Material = Enum.Material.Neon
-        p.Color = state.haloColor
+        p.Color = state.pulseColor
+        p.Anchored = true
         p.CanCollide = false
         p.CanQuery = false
         p.CanTouch = false
-        p.Anchored = true
         p.CastShadow = false
+        p.Transparency = 1
         p.Parent = character
-        haloParts[#haloParts + 1] = {
-            part = p,
-            baseAngle = (i / segments) * pi * 2,
-            radius = radius
-        }
+        pulseParts[#pulseParts + 1] = { part = p, phase = (i - 1) / 3 }
     end
 end
 
@@ -961,7 +1021,8 @@ local auraTime = 0
 conn(RunService.RenderStepped:Connect(function(dt)
     local st = state
     local halo, spiral, sticks, hsticks = st.haloEnabled, st.spiralEnabled, st.sticksEnabled, st.hSticksEnabled
-    if not (halo or spiral or sticks or hsticks) then return end
+    local pulse = st.pulseEnabled
+    if not (halo or spiral or sticks or hsticks or pulse) then return end
     auraTime += dt
 
     local char = LocalPlayer.Character
@@ -979,10 +1040,10 @@ conn(RunService.RenderStepped:Connect(function(dt)
                 local d = haloParts[i]
                 local part = d.part
                 if part and part.Parent then
-                    local a = d.baseAngle + rot
+                    local a = d.baseAngle + rot * d.dir
                     local cx, sx = cos(a), sin(a)
                     local px, pz = hp.X + cx * d.radius, hp.Z + sx * d.radius
-                    local py = hp.Y + oy + sx * tilt
+                    local py = hp.Y + oy + (d.yOff or 0) + sx * tilt
                     part.CFrame = cfLook(
                         v3(px, py, pz),
                         v3(px - sx, py, pz + cx),
@@ -1042,6 +1103,20 @@ conn(RunService.RenderStepped:Connect(function(dt)
             end
         end
     end
+
+    if pulse then
+        for i = 1, #pulseParts do
+            local d = pulseParts[i]
+            local part = d.part
+            if part and part.Parent then
+                local t = (auraTime * 0.45 + d.phase) % 1
+                local size = 1 + t * 9
+                part.Size = v3(size, size, size)
+                part.Transparency = 0.1 + t * 0.9
+                part.CFrame = cfNew(rp + v3(0, 0.2, 0))
+            end
+        end
+    end
 end))
 
 local setSpeedHack, applyFOV -- forward declarations (SPEED HACK / FOV определены ниже)
@@ -1052,6 +1127,7 @@ conn(LocalPlayer.CharacterAdded:Connect(function(char)
     if state.spiralEnabled then safe(createSpiral, char) end
     if state.sticksEnabled then safe(createSticks, char) end
     if state.hSticksEnabled then safe(createHSticks, char) end
+    if state.pulseEnabled then safe(createPulse, char) end
     if state.espEnabled then safe(refreshESP) end
     if state.noclip then setNoclip(true) end
     if state.speedEnabled and setSpeedHack then setSpeedHack(true) end
@@ -1289,14 +1365,63 @@ local function setAtmosphere(space, fog)
         atm.Name = "UtilityAtmosphere"
         atm.Parent = Lighting
     end
+    -- параметры из слайдеров (0-100), с клампом под допустимые диапазоны Roblox
+    atm.Density = mclamp((tonumber(state.atmoDensity) or 25) / 100, 0, 1)
+    atm.Haze = mclamp((tonumber(state.atmoHaze) or 15) / 10, 0, 10)
+    atm.Offset = mclamp((tonumber(state.atmoOffset) or 10) / 100, -1, 1)
+    atm.Glare = mclamp((tonumber(state.atmoGlare) or 20) / 100, 0, 1)
     if fog then
-        atm.Density, atm.Offset = 0.35, 0.2
         atm.Color, atm.Decay = Color3.fromRGB(120, 120, 120), Color3.fromRGB(80, 80, 80)
-        atm.Glare, atm.Haze = 0.1, 2.5
     else
-        atm.Density, atm.Offset = 0.25, 0.1
         atm.Color, atm.Decay = Color3.fromRGB(80, 90, 140), Color3.fromRGB(120, 130, 180)
-        atm.Glare, atm.Haze = 0.2, 1.5
+    end
+end
+
+-- пост-эффекты: Bloom / ColorCorrection / SunRays
+local function applyPostFX()
+    local wantCC = state.fxCC or state.skyMode == "Space" or state.skyMode == "Aurora" or state.skyMode == "Cyber"
+    local wantBloom = state.fxBloom or state.skyMode == "Space" or state.skyMode == "Aurora"
+
+    local cc = Lighting:FindFirstChild("UtilityColorCorrection")
+    if wantCC then
+        if not cc then
+            cc = Instance.new("ColorCorrectionEffect")
+            cc.Name = "UtilityColorCorrection"
+            cc.Parent = Lighting
+        end
+        cc.TintColor = state.skyColor
+        cc.Brightness = 0.04
+        cc.Contrast = 0.09
+        cc.Saturation = 0.18
+    elseif cc then
+        cc:Destroy()
+    end
+
+    local bloom = Lighting:FindFirstChild("UtilityBloom")
+    if wantBloom then
+        if not bloom then
+            bloom = Instance.new("BloomEffect")
+            bloom.Name = "UtilityBloom"
+            bloom.Parent = Lighting
+        end
+        bloom.Intensity = state.fxBloom and 0.7 or 0.4
+        bloom.Size = 26
+        bloom.Threshold = 1.05
+    elseif bloom then
+        bloom:Destroy()
+    end
+
+    local rays = Lighting:FindFirstChild("UtilitySunRays")
+    if state.fxSunRays then
+        if not rays then
+            rays = Instance.new("SunRaysEffect")
+            rays.Name = "UtilitySunRays"
+            rays.Parent = Lighting
+        end
+        rays.Intensity = 0.14
+        rays.Spread = 0.7
+    elseif rays then
+        rays:Destroy()
     end
 end
 
@@ -1305,7 +1430,8 @@ local function applySky(mode)
     for _, obj in ipairs(Lighting:GetChildren()) do
         local n = obj.Name
         if n == "UtilityAtmosphere" or n == "UtilityColorCorrection"
-            or n == "UtilitySky" or n == "UtilityBloom" or n == "UtilityGrayFog" then
+            or n == "UtilitySky" or n == "UtilityBloom" or n == "UtilityGrayFog"
+            or n == "UtilitySunRays" then
             obj:Destroy()
         end
     end
@@ -1327,6 +1453,16 @@ local function applySky(mode)
         Lighting.ClockTime = 18; Lighting.Brightness = 2
         Lighting.OutdoorAmbient = Color3.fromRGB(150, 100, 80)
         Lighting.Ambient = Color3.fromRGB(90, 60, 50)
+    elseif mode == "Aurora" then
+        Lighting.ClockTime = 0
+        Lighting.Brightness = 1.6
+        Lighting.OutdoorAmbient = Color3.fromRGB(60, 110, 120)
+        Lighting.Ambient = Color3.fromRGB(30, 60, 70)
+    elseif mode == "Cyber" then
+        Lighting.ClockTime = 1
+        Lighting.Brightness = 1.5
+        Lighting.OutdoorAmbient = Color3.fromRGB(110, 50, 140)
+        Lighting.Ambient = Color3.fromRGB(60, 25, 80)
     elseif mode == "Space" then
         Lighting.ClockTime = 0
         Lighting.Brightness = 1.2
@@ -1334,21 +1470,6 @@ local function applySky(mode)
         Lighting.Ambient = Color3.fromRGB(40, 45, 80)
         Lighting.EnvironmentDiffuseScale = 0.4
         Lighting.EnvironmentSpecularScale = 0.4
-
-        local cc = Instance.new("ColorCorrectionEffect")
-        cc.Name = "UtilityColorCorrection"
-        cc.TintColor = state.skyColor
-        cc.Brightness = 0.15
-        cc.Contrast = 0.05
-        cc.Saturation = 0.1
-        cc.Parent = Lighting
-
-        local bloom = Instance.new("BloomEffect")
-        bloom.Name = "UtilityBloom"
-        bloom.Intensity = 0.4
-        bloom.Size = 24
-        bloom.Threshold = 1.2
-        bloom.Parent = Lighting
 
         local starSky = Instance.new("Sky")
         starSky.Name = "UtilitySky"
@@ -1371,6 +1492,7 @@ local function applySky(mode)
         Lighting.EnvironmentSpecularScale = LIGHT0.specular
     end
 
+    applyPostFX()
     setAtmosphere(mode == "Space", state.grayFogEnabled)
     saveSettings()
 end
@@ -1388,6 +1510,48 @@ local function applySkyColor(c)
     else
         Lighting.OutdoorAmbient = c
         saveSettings()
+    end
+end
+
+-- ================== СНЕГ ВОКРУГ КАМЕРЫ ==================
+local snowPart, snowConn = nil, nil
+
+local function setSnow(on)
+    state.snowEnabled = on
+    if on then
+        if snowPart then return end
+        snowPart = Instance.new("Part")
+        snowPart.Name = "VoidPulseSnow"
+        snowPart.Size = Vector3.new(0.2, 0.2, 0.2)
+        snowPart.Transparency = 1
+        snowPart.CanCollide = false
+        snowPart.CanQuery = false
+        snowPart.CanTouch = false
+        snowPart.Anchored = true
+        snowPart.Parent = workspace
+
+        local emitter = Instance.new("ParticleEmitter")
+        emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+        emitter.Rate = 140
+        emitter.Lifetime = NumberRange.new(4, 7)
+        emitter.Speed = NumberRange.new(6, 12)
+        emitter.SpreadAngle = Vector2.new(25, 25)
+        emitter.Rotation = NumberRange.new(0, 360)
+        emitter.RotSpeed = NumberRange.new(-40, 40)
+        emitter.Size = NumberSequence.new(0.35)
+        emitter.Transparency = NumberSequence.new(0.25)
+        emitter.Color = ColorSequence.new(Color3.fromRGB(235, 245, 255))
+        emitter.EmissionDirection = Enum.NormalId.Bottom
+        emitter.Parent = snowPart
+
+        snowConn = conn(RunService.RenderStepped:Connect(function()
+            local cam = workspace.CurrentCamera
+            if not cam or not snowPart then return end
+            snowPart.CFrame = cam.CFrame * CFrame.new(0, 14, -10)
+        end))
+    else
+        if snowConn then snowConn:Disconnect(); snowConn = nil end
+        if snowPart then snowPart:Destroy(); snowPart = nil end
     end
 end
 
@@ -1719,7 +1883,7 @@ end
 
 -- ================== BUILD PAGES ==================
 -- PAGE 1: ESP & Auras
-
+-- ===== Профиль: аватар в полный рост =====
 local profileFrame = Instance.new("Frame")
 profileFrame.Name = "VoidPulseProfile"
 profileFrame.Size = UDim2.new(1, -4, 0, 170)
@@ -1783,7 +1947,7 @@ profileHint.TextColor3 = Color3.fromRGB(150, 150, 160)
 profileHint.Font = Enum.Font.Gotham
 profileHint.TextSize = 11
 profileHint.TextXAlignment = Enum.TextXAlignment.Left
-profileHint.Visible = false
+profileHint.TextTruncate = Enum.TextTruncate.AtEnd
 profileHint.Parent = profileFrame
 
 -- мгновенный rbxthumb уже стоит, затем официальный thumbnail, если API ответит
@@ -1848,11 +2012,22 @@ toggleButton("Horizontal Sticks", state.hSticksEnabled, function(on)
 end, page1)
 colorRow(function(c) setHSticksColor(c) end, page1)
 
+toggleButton("Pulse", state.pulseEnabled, function(on)
+    state.pulseEnabled = on
+    if on then
+        if LocalPlayer.Character then safe(createPulse, LocalPlayer.Character) end
+    else
+        destroyPulse()
+    end
+end, page1)
+colorRow(function(c) setPulseColor(c) end, page1)
+
 -- PAGE 1 (дополнение): Sky & Time + цвет атмосферы
 sectionLabel("Sky & Time", page1)
 local skyButtons = {
     { "Day", "Day" }, { "Night", "Night" }, { "Sunset", "Sunset" },
-    { "Space", "Space" }, { "Default", "Default" }
+    { "Space", "Space" }, { "Aurora", "Aurora" }, { "Cyber", "Cyber" },
+    { "Default", "Default" }
 }
 for _, data in ipairs(skyButtons) do
     local b = makeButton(data[1], page1)
@@ -1860,6 +2035,45 @@ for _, data in ipairs(skyButtons) do
 end
 sectionLabel("Sky / Atmosphere Color", page1)
 colorRow(function(c) applySkyColor(c) end, page1)
+
+sectionLabel("Sky Effects", page1)
+toggleButton("Bloom", state.fxBloom, function(on)
+    state.fxBloom = on
+    applyPostFX()
+    saveSettings()
+end, page1)
+toggleButton("Color Correction", state.fxCC, function(on)
+    state.fxCC = on
+    applyPostFX()
+    saveSettings()
+end, page1)
+toggleButton("Sun Rays", state.fxSunRays, function(on)
+    state.fxSunRays = on
+    applyPostFX()
+    saveSettings()
+end, page1)
+toggleButton("Snow", state.snowEnabled, function(on)
+    setSnow(on)
+    saveSettings()
+end, page1)
+
+sectionLabel("Atmosphere", page1)
+numberRow("Atmosphere Density (0-100)", function() return state.atmoDensity end, 0, 100, function(n)
+    state.atmoDensity = n
+    setAtmosphere(state.skyMode == "Space", state.grayFogEnabled)
+end, page1)
+numberRow("Atmosphere Haze (0-100)", function() return state.atmoHaze end, 0, 100, function(n)
+    state.atmoHaze = n
+    setAtmosphere(state.skyMode == "Space", state.grayFogEnabled)
+end, page1)
+numberRow("Atmosphere Offset (0-100)", function() return state.atmoOffset end, 0, 100, function(n)
+    state.atmoOffset = n
+    setAtmosphere(state.skyMode == "Space", state.grayFogEnabled)
+end, page1)
+numberRow("Atmosphere Glare (0-100)", function() return state.atmoGlare end, 0, 100, function(n)
+    state.atmoGlare = n
+    setAtmosphere(state.skyMode == "Space", state.grayFogEnabled)
+end, page1)
 
 -- PAGE 2: Utilities (speed / fov / noclip / anti-afk / fog / quick actions / tp / orbit)
 sectionLabel("Movement", page2)
@@ -2209,6 +2423,8 @@ task.spawn(function()
     if state.spiralEnabled and LocalPlayer.Character then safe(createSpiral, LocalPlayer.Character) end
     if state.sticksEnabled and LocalPlayer.Character then safe(createSticks, LocalPlayer.Character) end
     if state.hSticksEnabled and LocalPlayer.Character then safe(createHSticks, LocalPlayer.Character) end
+    if state.pulseEnabled and LocalPlayer.Character then safe(createPulse, LocalPlayer.Character) end
+    if state.snowEnabled then setSnow(true) end
     if state.noclip then setNoclip(true) end
     if state.speedEnabled then setSpeedHack(true) end
     if state.fovEnabled or state.stretchEnabled then applyFOV() end
@@ -2264,6 +2480,8 @@ destroyAll = function()
     pcall(destroySpiral)
     pcall(destroySticks)
     pcall(destroyHSticks)
+    pcall(destroyPulse)
+    if setSnow then pcall(setSnow, false) end
     pcall(clearESP)
 
     if orbitConn then orbitConn:Disconnect(); orbitConn = nil end
@@ -2289,7 +2507,7 @@ destroyAll = function()
     Lighting.EnvironmentDiffuseScale = LIGHT0.diffuse
     Lighting.EnvironmentSpecularScale = LIGHT0.specular
 
-    for _, n in ipairs({ "UtilityAtmosphere", "UtilitySky", "UtilityColorCorrection", "UtilityBloom", "UtilityGrayFog" }) do
+    for _, n in ipairs({ "UtilityAtmosphere", "UtilitySky", "UtilityColorCorrection", "UtilityBloom", "UtilityGrayFog", "UtilitySunRays" }) do
         local o = Lighting:FindFirstChild(n)
         if o then o:Destroy() end
     end
